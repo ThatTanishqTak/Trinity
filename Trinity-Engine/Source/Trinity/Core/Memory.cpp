@@ -49,7 +49,7 @@ namespace Trinity
 
         constexpr std::array<std::string_view, c_TagCount> c_TagNames =
         {
-            "Untagged", "Engine", "Log", "Frame", "Jobs", "FileSystem", "Renderer", "UI", "Scene", "Assets", "Audio", "Physics", "Scripting", "Game", "Input", "GameUI"
+            "Untagged", "Engine", "Log", "Frame", "Jobs", "FileSystem", "Renderer", "UI", "Scene", "Assets", "Audio", "Physics", "Scripting", "Game", "Input", "GameUI", "XR"
         };
 
         constinit std::array<TagCounters, c_TagCount> s_TagCounters{};

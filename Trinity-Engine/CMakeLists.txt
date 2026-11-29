@@ -40,6 +40,11 @@ foreach(backend IN ITEMS D3D12 Vulkan Metal)
     endif()
 endforeach()
 
+# OpenXR compiles only where TRINITY_XR is on
+if(NOT TRINITY_XR)
+    list(FILTER TRINITY_ENGINE_FILES EXCLUDE REGEX "/Trinity/XR/OpenXR/")
+endif()
+
 # Global new and delete go into the engine, and on Windows into each user of the shared engine
 set(TRINITY_ENGINE_GLOBAL_ALLOCATIONS "${CMAKE_CURRENT_SOURCE_DIR}/Source/Trinity/Core/GlobalAllocations.cpp")
 list(REMOVE_ITEM TRINITY_ENGINE_FILES "${TRINITY_ENGINE_GLOBAL_ALLOCATIONS}")
@@ -162,6 +167,12 @@ function(trinity_add_engine_library target type active_config)
         target_link_libraries(${target} PRIVATE volk::volk GPUOpen::VulkanMemoryAllocator)
     endif()
 
+    # Headers by folder, so the game package names no OpenXR target, and no prototypes to import
+    if(TRINITY_XR)
+        target_include_directories(${target} SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/Vendor/OpenXR-SDK/include")
+        target_compile_definitions(${target} PRIVATE XR_NO_PROTOTYPES)
+    endif()
+
     trinity_link_dotnet_host(${target})
 endfunction()
 
@@ -226,6 +237,12 @@ add_dependencies(Trinity-Engine-Static Trinity-GameInputRedist)
 trinity_add_dotnet_host_runtime(Trinity-NetHost)
 add_dependencies(Trinity-Engine Trinity-NetHost)
 add_dependencies(Trinity-Engine-Static Trinity-NetHost)
+
+# The OpenXR loader beside every executable, where the engine opens it by its path
+if(TRINITY_XR)
+    add_dependencies(Trinity-Engine openxr_loader)
+    add_dependencies(Trinity-Engine-Static openxr_loader)
+endif()
 
 # Microsoft's C++ runtime beside the Release build, from where a Development export copies it
 trinity_add_msvc_runtime(Trinity-MsvcRuntime)

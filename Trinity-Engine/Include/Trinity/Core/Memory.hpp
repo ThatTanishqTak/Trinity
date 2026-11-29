@@ -31,6 +31,7 @@ namespace Trinity
         Game,
         Input,
         GameUI,
+        XR,
 
         Count
     };

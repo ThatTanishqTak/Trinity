@@ -299,6 +299,21 @@ if(TRINITY_RHI_D3D12)
     list(APPEND TRINITY_VENDOR_TARGETS DirectX-Headers DirectX-Guids D3D12MemoryAllocator)
 endif()
 
+# --- XR ---------------------------------------------------------------------------------------
+
+if(TRINITY_XR)
+    # OpenXR-SDK - the loader and its headers. Nothing links the loader: the engine opens it by path
+    trinity_vendor_set(DYNAMIC_LOADER ON)
+    trinity_vendor_set(BUILD_WITH_SYSTEM_JSONCPP OFF)
+    # One file name in every configuration, the one the engine opens
+    trinity_vendor_set(OPENXR_DEBUG_POSTFIX "")
+    trinity_vendor_directory(OpenXR-SDK)
+    # The engine's C runtime, where the SDK picks the static one, and the folders the SDK renames
+    set_target_properties(openxr_loader PROPERTIES MSVC_RUNTIME_LIBRARY "${CMAKE_MSVC_RUNTIME_LIBRARY}" FOLDER "Vendor")
+    set_property(GLOBAL PROPERTY PREDEFINED_TARGETS_FOLDER "CMakePredefinedTargets")
+    list(APPEND TRINITY_VENDOR_TARGETS openxr_loader)
+endif()
+
 # --- Aggregate --------------------------------------------------------------------------------
 
 add_custom_target(Trinity-Vendor COMMENT "All third-party libraries built")

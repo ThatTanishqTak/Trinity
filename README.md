@@ -342,6 +342,7 @@ installs.
 | `TRINITY_SHARED_ENGINE` | `ON` | Build the engine as a shared library in Debug and Release. `OFF` links it statically everywhere. |
 | `TRINITY_ENABLE_DOTNET` | `ON` | Build the C# side when a .NET 10 SDK is found. |
 | `TRINITY_RHI_D3D12`, `TRINITY_RHI_VULKAN` | per platform | Compile a rendering backend. Windows gets both, Linux and macOS get Vulkan. |
+| `TRINITY_XR` | per platform | Compile the engine's OpenXR code and build the OpenXR loader beside the programs, which open it at runtime. On for Windows, and available on Linux. |
 | `TRINITY_PHYSICS_AVX2` | `ON` | Build the physics libraries for AVX2, FMA, F16C, LZCNT and TZCNT (the engine checks the processor at startup). `OFF` builds them for SSE4.2. |
 | `TRINITY_ENABLE_PROFILING` | `ON` | Compile profiling scopes into Debug and Release. |
 | `TRINITY_TRACK_GLOBAL_ALLOCATIONS` | `ON` | Count every global `new` and `delete` under a memory tag. |
@@ -362,6 +363,7 @@ under `github.com/ThatTanishqTak`. Nothing is fetched from an upstream repositor
 | Assets | stb, KTX-Software, fastgltf, assimp, meshoptimizer |
 | Audio | miniaudio |
 | UI and fonts | imgui (docking), ImGuizmo, RmlUi, freetype |
+| XR | OpenXR-SDK |
 
 `Scripts/Vendor.lock` lists each fork with the exact commit it is pinned to. The pin is a commit
 hash, not a tag, because a fork made with GitHub's default *Copy the main branch only* has no tags.

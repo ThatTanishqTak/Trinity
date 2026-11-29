@@ -86,3 +86,7 @@
 	path = Vendor/meshoptimizer
 	url = https://github.com/ThatTanishqTak/meshoptimizer.git
 	shallow = true
+[submodule "Vendor/OpenXR-SDK"]
+	path = Vendor/OpenXR-SDK
+	url = https://github.com/ThatTanishqTak/OpenXR-SDK.git
+	shallow = true

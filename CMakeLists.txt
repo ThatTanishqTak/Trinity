@@ -91,4 +91,4 @@ trinity_add_version_manifest(Trinity-Manifest Trinity-Forge Trinity-Hub Trinity-
 
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT Trinity-Sandbox)
 
-message(STATUS "Trinity ${PROJECT_VERSION}: platform=${TRINITY_PLATFORM} d3d12=${TRINITY_RHI_D3D12} vulkan=${TRINITY_RHI_VULKAN} metal=${TRINITY_RHI_METAL}")
+message(STATUS "Trinity ${PROJECT_VERSION}: platform=${TRINITY_PLATFORM} d3d12=${TRINITY_RHI_D3D12} vulkan=${TRINITY_RHI_VULKAN} metal=${TRINITY_RHI_METAL} xr=${TRINITY_XR}")

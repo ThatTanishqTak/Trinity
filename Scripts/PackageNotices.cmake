@@ -140,6 +140,8 @@ function(trinity_write_notices path)
     trinity_bundled_notice(zstd KTX-Software BSD-3-Clause external/basisu/zstd LICENSE)
     trinity_bundled_notice(astc-encoder KTX-Software Apache-2.0 external/astc-encoder LICENSE.txt)
     trinity_bundled_notice(dfdutils KTX-Software Apache-2.0 external/dfdutils LICENSE.adoc)
+    trinity_vendor_notice(OpenXR-SDK Apache-2.0 LICENSE)
+    trinity_bundled_notice(JsonCpp OpenXR-SDK "MIT OR LicenseRef-jsoncpp-public-domain" src/external/jsoncpp LICENSE)
 
     get_property(named GLOBAL PROPERTY TRINITY_NOTICE_VENDORS)
     foreach(vendor IN LISTS vendors)
