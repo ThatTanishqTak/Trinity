@@ -80,6 +80,12 @@ namespace Trinity
         l_Emitter << YAML::Key << "Module" << YAML::Value << YAML::DoubleQuoted << settings.Module;
         l_Emitter << YAML::Key << "Scripts" << YAML::Value << YAML::DoubleQuoted << settings.Scripts;
         SettingsYaml::WriteGraphicsAPIs(l_Emitter, settings.GraphicsAPIs);
+        // Only when on, so a game without XR writes the file it did before
+        if (settings.XR != XRMode::Off)
+        {
+            l_Emitter << YAML::Key << "XR" << YAML::Value << std::string(ToString(settings.XR));
+        }
+
         SettingsYaml::WriteWindowSettings(l_Emitter, settings.Window);
         SettingsYaml::WritePhysicsSettings(l_Emitter, settings.Physics);
         SettingsYaml::WriteAudioSettings(l_Emitter, settings.Audio);
@@ -149,6 +155,12 @@ namespace Trinity
         }
 
         l_Unread |= !SettingsYaml::ReadGraphicsAPIs(l_Root["GraphicsAPIs"], l_Settings.GraphicsAPIs);
+        if (const YAML::Node l_XR = l_Root["XR"])
+        {
+            const std::optional<XRMode> l_Mode = l_XR.IsScalar() ? ParseXRMode(l_XR.Scalar()) : std::nullopt;
+            l_Unread |= !l_Mode;
+            l_Settings.XR = l_Mode.value_or(XRMode::Off);
+        }
 
         SettingsYaml::ReadWindowSettings(l_Root["Window"], c_Owner, l_Settings.Window);
         l_Settings.Physics.Layers = SettingsYaml::ReadCollisionLayers(l_Root["Physics"], c_Owner);
@@ -168,7 +180,7 @@ namespace Trinity
 
         if (l_Unread)
         {
-            TR_CORE_WARN("{} has an invalid scene, module, assembly, API or input actions, left out", c_Owner);
+            TR_CORE_WARN("{} has an invalid scene, module, assembly, API, XR or input actions, left out", c_Owner);
         }
 
         return l_Settings;

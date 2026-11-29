@@ -187,6 +187,13 @@ namespace Trinity
                 settings.Development = l_Read.value_or(settings.Development);
             }
 
+            if (const YAML::Node l_XR = node["XR"])
+            {
+                const std::optional<XRMode> l_Mode = l_XR.IsScalar() ? ParseXRMode(l_XR.Scalar()) : std::nullopt;
+                l_Unread |= !l_Mode;
+                settings.XR = l_Mode.value_or(settings.XR);
+            }
+
             if (l_Unread)
             {
                 TR_CORE_WARN("{} has an unreadable export setting, left out or kept at its default", owner);
@@ -229,6 +236,12 @@ namespace Trinity
 
             emitter << YAML::EndMap;
             emitter << YAML::Key << "Development" << YAML::Value << settings.Development;
+            // Only when on, so a project without XR saves the file it did before
+            if (settings.XR != XRMode::Off)
+            {
+                emitter << YAML::Key << "XR" << YAML::Value << std::string(ToString(settings.XR));
+            }
+
             emitter << YAML::Key << "Output" << YAML::Value << YAML::DoubleQuoted << settings.Output;
             emitter << YAML::EndMap;
         }

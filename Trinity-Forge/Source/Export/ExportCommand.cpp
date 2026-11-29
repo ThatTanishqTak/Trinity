@@ -632,6 +632,7 @@ void ExportCommand::StartPacking()
     l_Game.Version = l_Export.Version;
     l_Game.Scenes = l_Export.GetBuildScenes();
     l_Game.GraphicsAPIs = l_Export.GetGraphicsAPIs();
+    l_Game.XR = l_Export.XR;
     l_Game.Window = l_Export.Window;
     l_Game.Physics = l_Project.GetPhysicsSettings();
     l_Game.Audio = l_Project.GetAudioSettings();

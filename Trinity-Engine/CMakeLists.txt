@@ -170,7 +170,7 @@ function(trinity_add_engine_library target type active_config)
     # Headers by folder, so the game package names no OpenXR target, and no prototypes to import
     if(TRINITY_XR)
         target_include_directories(${target} SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/Vendor/OpenXR-SDK/include")
-        target_compile_definitions(${target} PRIVATE XR_NO_PROTOTYPES)
+        target_compile_definitions(${target} PRIVATE XR_NO_PROTOTYPES TR_XR)
     endif()
 
     trinity_link_dotnet_host(${target})

@@ -35,7 +35,7 @@ namespace Trinity
         [[nodiscard]] Expected<void, std::string> Load();
         void Unload();
 
-        // Once xrCreateInstance has made the instance. Cleared before it is destroyed
+        // Once xrCreateInstance has made the instance. A failure keeps those found, to destroy it with
         [[nodiscard]] Expected<void, std::string> LoadInstanceFunctions(XrInstance instance);
         void ClearInstanceFunctions();
 

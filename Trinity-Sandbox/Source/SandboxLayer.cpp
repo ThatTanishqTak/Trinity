@@ -598,6 +598,43 @@ div, img { position: absolute; display: block; }
 
         return l_Bounds;
     }
+
+    // What XR found as the Sandbox started, once --xr asks for it
+    void ReportXR()
+    {
+        const Trinity::XRInfo& l_XR = Trinity::Application::Get().GetXRInfo();
+        if (l_XR.Mode == Trinity::XRMode::Off)
+        {
+            return;
+        }
+
+        if (!l_XR.Available)
+        {
+            TR_INFO("XR report: {}, no headset: {}", Trinity::ToString(l_XR.Mode), l_XR.Reason);
+
+            return;
+        }
+
+        TR_INFO("XR report: {}, {} through {} {}{}", Trinity::ToString(l_XR.Mode), l_XR.System, l_XR.Runtime, l_XR.RuntimeVersion, l_XR.Simulated ? ", simulated" : "");
+        if (!l_XR.Simulated)
+        {
+            TR_INFO("XR report: OpenXR {}, {}, vendor 0x{:x}", l_XR.APIVersion, l_XR.Binding, l_XR.VendorID);
+        }
+
+        for (std::size_t it_Index = 0; it_Index < l_XR.Views.size(); ++it_Index)
+        {
+            const Trinity::XRView& l_View = l_XR.Views[it_Index];
+            TR_INFO("XR report: view {} {}x{}, at most {}x{}, {} of up to {} sample(s)", it_Index, l_View.Width, l_View.Height, l_View.MaxWidth, l_View.MaxHeight, l_View.Samples, l_View.MaxSamples);
+        }
+
+        std::string l_Modes;
+        for (const std::string& it_Mode : l_XR.BlendModes)
+        {
+            l_Modes += std::format("{}{}", l_Modes.empty() ? "" : ", ", it_Mode);
+        }
+
+        TR_INFO("XR report: blend {}, orientation {}, position {}", l_Modes, l_XR.OrientationTracking ? "tracked" : "not tracked", l_XR.PositionTracking ? "tracked" : "not tracked");
+    }
 }
 
 SandboxLayer::SandboxLayer() : Layer("Sandbox")
@@ -609,6 +646,7 @@ void SandboxLayer::OnAttach()
 {
     TR_INFO("Sandbox attached. Escape closes, M: memory, C: console variables, V: vsync");
     TR_INFO("Reporting fps every {} s (sandbox.report_interval)", s_ReportInterval.Get());
+    ReportXR();
 
     if (s_ListConsoleVariables.Get())
     {

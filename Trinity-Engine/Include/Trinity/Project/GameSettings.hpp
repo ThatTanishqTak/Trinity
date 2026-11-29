@@ -8,6 +8,7 @@
 #include "Trinity/Core/Window.hpp"
 #include "Trinity/Physics/PhysicsTypes.hpp"
 #include "Trinity/Renderer/GraphicsAPI.hpp"
+#include "Trinity/XR/XRTypes.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -34,6 +35,8 @@ namespace Trinity
         std::string Scripts;
         // Tried in order when the player is given no --d3d12 or --vulkan
         std::vector<GraphicsAPI> GraphicsAPIs;
+        // Off when the file names none, as files from before XR do
+        XRMode XR = XRMode::Off;
         // Until its player chooses otherwise, which DisplaySettings keeps
         WindowSettings Window;
         PhysicsSettings Physics;

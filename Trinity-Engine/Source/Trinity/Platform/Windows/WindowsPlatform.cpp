@@ -509,6 +509,13 @@ namespace Trinity
             return l_Variables;
         }
 
+        bool SetEnvironmentDefault(std::string_view name, std::string_view value)
+        {
+            const std::wstring l_Name = ToWide(name);
+
+            return ::GetEnvironmentVariableW(l_Name.c_str(), nullptr, 0) == 0 && ::SetEnvironmentVariableW(l_Name.c_str(), ToWide(value).c_str()) != FALSE;
+        }
+
         // Started suspended in a job, so cancelling ends all it started. It inherits only its output pipe
         std::optional<int> RunProcess(const ProcessRequest& request, const std::function<void(std::string_view line)>& onLine, std::string& error)
         {

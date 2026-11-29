@@ -25,6 +25,7 @@
 #include "Trinity/Scripting/NativeComponentRegistry.hpp"
 #include "Trinity/Scripting/ScriptBackend.hpp"
 #include "Trinity/Scripting/ScriptClassRegistry.hpp"
+#include "Trinity/XR/XRSystem.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -392,6 +393,8 @@ namespace Trinity
             m_Specification.Graphics = l_Fallback;
         }
 
+        StartXR(l_Fallbacks);
+
         if (m_Specification.Window.Title.empty())
         {
             m_Specification.Window.Title = m_Specification.Name;
@@ -454,8 +457,74 @@ namespace Trinity
         Input::ShutdownGamepads();
         m_Renderer.reset();
         m_Device.reset();
+        m_XRSystem.reset();
         m_Window.reset();
         s_Instance = nullptr;
+    }
+
+    // Before the window and device, as the runtime picks the GPU. Off touches nothing
+    void Application::StartXR(std::vector<GraphicsAPI>& fallbacks)
+    {
+        XRMode l_Mode = m_Specification.XR;
+        if (const auto it_Mode = m_Specification.CommandLineArgs.GetOption("xr"))
+        {
+            if (const std::optional<XRMode> l_Parsed = ParseXRMode(*it_Mode))
+            {
+                l_Mode = *l_Parsed;
+            }
+            else
+            {
+                TR_CORE_WARN("Ignoring --xr={}: expected off, optional or required", *it_Mode);
+            }
+        }
+
+        m_XRInfo.Mode = l_Mode;
+        if (l_Mode == XRMode::Off)
+        {
+            return;
+        }
+
+        if (m_Specification.Window.Headless)
+        {
+            m_XRInfo.Reason = "a --headless run has no headset";
+        }
+        else
+        {
+            XRSystemSpecification l_Specification;
+            l_Specification.API = m_Specification.Graphics;
+            l_Specification.ApplicationName = m_Specification.Name;
+            Expected<Scope<XRSystem>, std::string> l_System = CreateXRSystem(l_Specification);
+            if (l_System)
+            {
+                m_XRSystem = std::move(*l_System);
+                m_XRInfo = m_XRSystem->GetInfo();
+                m_XRInfo.Mode = l_Mode;
+                TR_CORE_INFO("XR: {} through {} {}", m_XRInfo.System, m_XRInfo.Runtime, m_XRInfo.RuntimeVersion);
+
+                return;
+            }
+
+            m_XRInfo.Reason = l_System.GetError();
+        }
+
+        if (l_Mode == XRMode::Optional)
+        {
+            TR_CORE_WARN("XR: {}. Starting on the desktop", m_XRInfo.Reason);
+
+            return;
+        }
+
+        // Ends before the first frame, on the Null device, so no window or GPU is set up for nothing
+        TR_CORE_ERROR("XR: {}. A headset is required, so the program stops", m_XRInfo.Reason);
+        if (!m_Specification.Window.Headless)
+        {
+            Platform::ShowErrorMessage(m_Specification.Name, std::format("{} needs a VR headset, and {}.", m_Specification.Name, m_XRInfo.Reason));
+        }
+
+        m_Specification.Window.Headless = true;
+        m_Specification.Graphics = GraphicsAPI::None;
+        fallbacks.clear();
+        Close(1);
     }
 
     // The specification's API, then each fallback while a device cannot be made, and None last

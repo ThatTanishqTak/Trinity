@@ -95,8 +95,6 @@ namespace Trinity
 #undef TR_XR_GLOBAL
         if (l_Missing != nullptr)
         {
-            ClearInstanceFunctions();
-
             return Unexpected{ std::format("OpenXR: the instance has no {}", l_Missing) };
         }
 

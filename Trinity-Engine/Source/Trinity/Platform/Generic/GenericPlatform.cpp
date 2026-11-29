@@ -477,6 +477,13 @@ namespace Trinity
             return l_Variables;
         }
 
+        bool SetEnvironmentDefault(std::string_view name, std::string_view value)
+        {
+            const std::string l_Name(name);
+
+            return std::getenv(l_Name.c_str()) == nullptr && ::setenv(l_Name.c_str(), std::string(value).c_str(), 1) == 0;
+        }
+
 
         // The child leads a process group of its own, so cancelling ends everything it started
         std::optional<int> RunProcess(const ProcessRequest& request, const std::function<void(std::string_view line)>& onLine, std::string& error)

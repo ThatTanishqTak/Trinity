@@ -11,6 +11,7 @@
 #include "Trinity/Renderer/Renderer.hpp"
 #include "Trinity/RHI/Device.hpp"
 #include "Trinity/UI/GameUI.hpp"
+#include "Trinity/XR/XRTypes.hpp"
 
 #include <chrono>
 #include <concepts>
@@ -50,6 +51,8 @@ namespace Trinity
         GraphicsAPI Graphics = GetDefaultGraphicsAPI();
         // Tried in order when no --d3d12 or --vulkan is given. Empty tries Graphics alone
         std::vector<GraphicsAPI> GraphicsOrder;
+        // How it starts with a headset, unless --xr gives another
+        XRMode XR = XRMode::Off;
 
         std::uint64_t MaxFrames = 0;
         // Frames a second while the window is behind another or minimized. 0 leaves it to vsync
@@ -67,6 +70,7 @@ namespace Trinity
     };
 
     class Application;
+    class XRSystem;
 
     using CreateApplicationFunction = Application * (*)(ApplicationCommandLineArgs args);
 
@@ -112,6 +116,8 @@ namespace Trinity
         [[nodiscard]] FrameAllocator& GetFrameAllocator() { return m_FrameAllocator; }
         [[nodiscard]] LayerStack& GetLayerStack() { return m_LayerStack; }
         [[nodiscard]] const ApplicationSpecification& GetSpecification() const { return m_Specification; }
+        // What XR found as the application started
+        [[nodiscard]] const XRInfo& GetXRInfo() const { return m_XRInfo; }
         [[nodiscard]] std::uint64_t GetFrameCount() const { return m_FrameCount; }
 
         [[nodiscard]] static Application& Get();
@@ -119,6 +125,7 @@ namespace Trinity
     private:
         void Run();
         void RunFrame(bool pollEvents);
+        void StartXR(std::vector<GraphicsAPI>& fallbacks);
         void CreateDevice(std::span<const GraphicsAPI> fallbacks);
         bool OnWindowClose(WindowCloseEvent& event);
         bool OnWindowResize(WindowResizeEvent& event);
@@ -126,6 +133,8 @@ namespace Trinity
         ApplicationSpecification m_Specification;
         FrameAllocator m_FrameAllocator;
         JobCounter m_FrameJobs;
+        Scope<XRSystem> m_XRSystem;
+        XRInfo m_XRInfo;
         Scope<Window> m_Window;
         Scope<RHI::Device> m_Device;
         Scope<Renderer> m_Renderer;

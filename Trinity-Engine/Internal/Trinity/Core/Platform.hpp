@@ -121,6 +121,8 @@ namespace Trinity
 
         // Names and values in UTF-8
         [[nodiscard]] EnvironmentVariables GetEnvironment();
+        // For this process and those it starts, unless already set. False when it was not set here
+        bool SetEnvironmentDefault(std::string_view name, std::string_view value);
 
         // Blocks. Ends when the program itself does, so a server it left running cannot hold the call open
         [[nodiscard]] std::optional<int> RunProcess(const ProcessRequest& request, const std::function<void(std::string_view line)>& onLine, std::string& error);

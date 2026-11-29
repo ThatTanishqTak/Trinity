@@ -4,6 +4,7 @@ TR_XR_GLOBAL(EnumerateApiLayerProperties)
 TR_XR_GLOBAL(EnumerateInstanceExtensionProperties)
 TR_XR_GLOBAL(CreateInstance)
 
+// First, so an instance whose other functions failed to load can still be destroyed
 TR_XR_INSTANCE(DestroyInstance)
 TR_XR_INSTANCE(GetInstanceProperties)
 TR_XR_INSTANCE(PollEvent)

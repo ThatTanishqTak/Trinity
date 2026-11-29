@@ -99,6 +99,7 @@ Trinity::Application* Trinity::CreateApplication(ApplicationCommandLineArgs args
     l_Specification.Name = l_Game->Product;
     l_Specification.Company = l_Game->Company;
     l_Specification.GraphicsOrder = l_Game->GraphicsAPIs;
+    l_Specification.XR = l_Game->XR;
 
     // The player's choice is in its saves, mounted once the application knows company and product
     const Ref<DisplaySettings> l_Display = CreateRef<DisplaySettings>();

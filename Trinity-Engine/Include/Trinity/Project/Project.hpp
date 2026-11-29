@@ -10,6 +10,7 @@
 #include "Trinity/Physics/PhysicsTypes.hpp"
 #include "Trinity/Renderer/GraphicsAPI.hpp"
 #include "Trinity/Scripting/ScriptField.hpp"
+#include "Trinity/XR/XRTypes.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -52,6 +53,8 @@ namespace Trinity
         // Only the platforms whose order was changed. The others take TargetPlatform's order
         std::map<std::string, std::vector<GraphicsAPI>, std::less<>> GraphicsAPIs;
         bool Development = false;
+        // How the game starts with a headset. Written only when not Off
+        XRMode XR = XRMode::Off;
         std::string Output{ c_DefaultOutput };
 
         // The ticked scenes in order. The game starts with the first

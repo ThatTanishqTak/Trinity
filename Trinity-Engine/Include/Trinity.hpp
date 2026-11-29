@@ -121,3 +121,5 @@
 #include "Trinity/UI/UIElement.hpp"
 #include "Trinity/UI/UIPanelSettings.hpp"
 #include "Trinity/UI/UIWorldSettings.hpp"
+
+#include "Trinity/XR/XRTypes.hpp"
