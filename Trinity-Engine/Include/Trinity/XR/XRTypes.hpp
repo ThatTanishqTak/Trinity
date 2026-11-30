@@ -22,6 +22,22 @@ namespace Trinity
     // Off, Optional or Required, in any case
     [[nodiscard]] TRINITY_API std::optional<XRMode> ParseXRMode(std::string_view text);
 
+    // OpenXR's session states, and None before a session exists or once it is gone
+    enum class XRSessionState : std::uint8_t
+    {
+        None,
+        Idle,
+        Ready,
+        Synchronized,
+        Visible,
+        Focused,
+        Stopping,
+        LossPending,
+        Exiting
+    };
+
+    [[nodiscard]] TRINITY_API std::string_view ToString(XRSessionState state);
+
     // One eye's image size as the headset recommends it, and the most it takes
     struct XRView
     {
@@ -54,6 +70,9 @@ namespace Trinity
         std::vector<std::string> BlendModes;
         bool OrientationTracking = false;
         bool PositionTracking = false;
+        // Chosen once the session exists: the headset images' format and how the runtime blends them
+        std::string Format;
+        std::string BlendMode;
 
         [[nodiscard]] bool operator==(const XRInfo&) const = default;
     };

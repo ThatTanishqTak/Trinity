@@ -11,6 +11,10 @@ namespace Trinity
     {
     public:
         SimulatedXRSystem();
+
+        [[nodiscard]] Expected<void, std::string> RequireDevice(RHI::DeviceSpecification& specification) override;
+        [[nodiscard]] Expected<void, std::string> CreateSession(RHI::Device& device) override;
+        [[nodiscard]] bool Update() override;
     };
 }
 

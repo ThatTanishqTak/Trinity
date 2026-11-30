@@ -610,7 +610,7 @@ div, img { position: absolute; display: block; }
 
         if (!l_XR.Available)
         {
-            TR_INFO("XR report: {}, no headset: {}", Trinity::ToString(l_XR.Mode), l_XR.Reason);
+            TR_INFO("XR report: {}, not in use: {}", Trinity::ToString(l_XR.Mode), l_XR.Reason);
 
             return;
         }
@@ -634,6 +634,7 @@ div, img { position: absolute; display: block; }
         }
 
         TR_INFO("XR report: blend {}, orientation {}, position {}", l_Modes, l_XR.OrientationTracking ? "tracked" : "not tracked", l_XR.PositionTracking ? "tracked" : "not tracked");
+        TR_INFO("XR report: session images {}, blend mode {}", l_XR.Format, l_XR.BlendMode);
     }
 }
 

@@ -439,7 +439,7 @@ Every Trinity executable understands:
 | `--headless` | Run without a window or renderer. |
 | `--frames=<n>` | Exit after `n` frames. |
 | `--d3d12`, `--vulkan` | Choose the rendering backend. |
-| `--xr=off\|optional\|required` | Start without a headset, with one when one is found, or not at all without one. A game's own mode comes from its project. `--set=xr.simulate=true` uses a simulated headset, outside Distribution. |
+| `--xr=off\|optional\|required` | Start without a headset, with one when one is found, or not at all without one. A game's own mode comes from its project. A headset runs on D3D12 for now, on the GPU its runtime names. `--set=xr.simulate=true` uses a simulated headset, outside Distribution. |
 | `--set=<name>=<value>` | Set a console variable. Can be repeated. |
 | `--log-dir=<path>`, `--saves=<path>`, `--cache-dir=<path>` | Override where logs, saves and the cache go. |
 | `--profile` | Log a profiler summary on exit. |

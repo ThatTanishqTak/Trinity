@@ -127,6 +127,8 @@ namespace Trinity
         void RunFrame(bool pollEvents);
         void StartXR(std::vector<GraphicsAPI>& fallbacks);
         void CreateDevice(std::span<const GraphicsAPI> fallbacks);
+        void StartXRSession();
+        [[nodiscard]] bool DropXR(std::string reason);
         bool OnWindowClose(WindowCloseEvent& event);
         bool OnWindowResize(WindowResizeEvent& event);
 

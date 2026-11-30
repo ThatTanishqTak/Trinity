@@ -20,7 +20,7 @@ namespace Trinity
             explicit D3D12Device(D3D12Factory& factory);
             ~D3D12Device();
 
-            [[nodiscard]] bool Initialize(std::string& error);
+            [[nodiscard]] bool Initialize(const DeviceSpecification& specification, std::string& error);
             // Releases the message callback, the info queue, then the device. Does nothing a second time
             void Reset();
             void ReportLiveObjects() const;
@@ -30,6 +30,9 @@ namespace Trinity
             [[nodiscard]] std::uint32_t GetMessageCount() const { return m_MessageCount.load(); }
 
         private:
+            // False with the adapter's name and what it lacks in refusal
+            [[nodiscard]] bool UseAdapter(const Microsoft::WRL::ComPtr<IDXGIAdapter1>& adapter, D3D_FEATURE_LEVEL level, std::string& refusal);
+
             static void CALLBACK OnDebugMessage(D3D12_MESSAGE_CATEGORY category, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR description, void* context);
 
             void EnableDebugMessages();

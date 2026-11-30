@@ -430,6 +430,7 @@ namespace Trinity
         }
 
         CreateDevice(l_Fallbacks);
+        StartXRSession();
         m_Renderer = CreateScope<Renderer>(*m_Device, *m_Window, m_Specification.Window.Title);
 
         if (m_Specification.StartAudio)
@@ -456,8 +457,9 @@ namespace Trinity
         m_AudioEngine.reset();
         Input::ShutdownGamepads();
         m_Renderer.reset();
-        m_Device.reset();
+        // The session goes before the device it was made on
         m_XRSystem.reset();
+        m_Device.reset();
         m_Window.reset();
         s_Instance = nullptr;
     }
@@ -484,11 +486,8 @@ namespace Trinity
             return;
         }
 
-        if (m_Specification.Window.Headless)
-        {
-            m_XRInfo.Reason = "a --headless run has no headset";
-        }
-        else
+        std::string l_Reason = "a --headless run has no headset";
+        if (!m_Specification.Window.Headless)
         {
             XRSystemSpecification l_Specification;
             l_Specification.API = m_Specification.Graphics;
@@ -504,27 +503,62 @@ namespace Trinity
                 return;
             }
 
-            m_XRInfo.Reason = l_System.GetError();
+            l_Reason = l_System.GetError();
         }
 
-        if (l_Mode == XRMode::Optional)
+        // A program that stops starts headless on the Null device, so no window or GPU is made for nothing
+        if (DropXR(std::move(l_Reason)))
         {
-            TR_CORE_WARN("XR: {}. Starting on the desktop", m_XRInfo.Reason);
+            m_Specification.Window.Headless = true;
+            m_Specification.Graphics = GraphicsAPI::None;
+            fallbacks.clear();
+        }
+    }
+
+    // On the device made for it. Failing, Optional goes on without the headset
+    void Application::StartXRSession()
+    {
+        if (!m_XRSystem)
+        {
+            return;
+        }
+
+        if (const Expected<void, std::string> l_Session = m_XRSystem->CreateSession(*m_Device); !l_Session)
+        {
+            static_cast<void>(DropXR(l_Session.GetError()));
 
             return;
         }
 
-        // Ends before the first frame, on the Null device, so no window or GPU is set up for nothing
+        const XRMode l_Mode = m_XRInfo.Mode;
+        m_XRInfo = m_XRSystem->GetInfo();
+        m_XRInfo.Mode = l_Mode;
+    }
+
+    // Optional goes on without a headset, and Required stops before its first frame. True for Required
+    bool Application::DropXR(std::string reason)
+    {
+        m_XRSystem.reset();
+        const XRMode l_Mode = m_XRInfo.Mode;
+        m_XRInfo = XRInfo{};
+        m_XRInfo.Mode = l_Mode;
+        m_XRInfo.Reason = std::move(reason);
+        if (l_Mode == XRMode::Optional)
+        {
+            TR_CORE_WARN("XR: {}. Starting on the desktop", m_XRInfo.Reason);
+
+            return false;
+        }
+
         TR_CORE_ERROR("XR: {}. A headset is required, so the program stops", m_XRInfo.Reason);
         if (!m_Specification.Window.Headless)
         {
             Platform::ShowErrorMessage(m_Specification.Name, std::format("{} needs a VR headset, and {}.", m_Specification.Name, m_XRInfo.Reason));
         }
 
-        m_Specification.Window.Headless = true;
-        m_Specification.Graphics = GraphicsAPI::None;
-        fallbacks.clear();
         Close(1);
+
+        return true;
     }
 
     // The specification's API, then each fallback while a device cannot be made, and None last
@@ -554,13 +588,48 @@ namespace Trinity
 
         const bool l_Cached = FileSystem::Exists(c_UserCacheMount);
         const std::string l_Program = FileSystemUtilities::ToUtf8(GetProgramName(m_Specification.CommandLineArgs));
-
-        for (std::size_t it_Index = 0; it_Index < l_APIs.size(); ++it_Index)
+        const auto a_Create = [&](GraphicsAPI api)
         {
-            l_Specification.API = l_APIs[it_Index];
+            l_Specification.API = api;
             // One file for each program and API, as a driver's data in it is only for its own API
-            l_Specification.PipelineCachePath = l_Cached && l_Specification.API != GraphicsAPI::None ? std::format("{}/{}.{}.cache", c_UserCacheMount, l_Program, ToString(l_Specification.API)) : std::string();
-            Expected<Scope<RHI::Device>, std::string> l_Device = RHI::CreateDevice(l_Specification);
+            l_Specification.PipelineCachePath = l_Cached && api != GraphicsAPI::None ? std::format("{}/{}.{}.cache", c_UserCacheMount, l_Program, ToString(api)) : std::string();
+
+            return RHI::CreateDevice(l_Specification);
+        };
+
+        // The headset's API alone, on the runtime's adapter. Failing, Optional goes on without the headset
+        if (m_XRSystem)
+        {
+            l_Specification.API = m_Specification.Graphics;
+            Expected<void, std::string> l_Required = m_XRSystem->RequireDevice(l_Specification);
+            if (l_Required)
+            {
+                Expected<Scope<RHI::Device>, std::string> l_Device = a_Create(m_Specification.Graphics);
+                if (l_Device)
+                {
+                    m_Device = std::move(*l_Device);
+                    if (l_Specification.AdapterLUID)
+                    {
+                        TR_CORE_INFO("XR: the device is on the runtime's adapter, {}", m_Device->GetInfo().AdapterName);
+                    }
+                }
+                else
+                {
+                    l_Required = Unexpected{ std::format("no {} device for the headset: {}", ToString(m_Specification.Graphics), l_Device.GetError()) };
+                }
+            }
+
+            l_Specification.AdapterLUID.reset();
+            l_Specification.MinimumFeatureLevel = 0;
+            if (!l_Required && DropXR(l_Required.GetError()))
+            {
+                l_APIs = { GraphicsAPI::None };
+            }
+        }
+
+        for (std::size_t it_Index = 0; !m_Device && it_Index < l_APIs.size(); ++it_Index)
+        {
+            Expected<Scope<RHI::Device>, std::string> l_Device = a_Create(l_APIs[it_Index]);
             if (l_Device || it_Index + 1 == l_APIs.size())
             {
                 m_Specification.Graphics = l_Specification.API;
@@ -674,6 +743,13 @@ namespace Trinity
 
             TR_PROFILE_SCOPE("Input::PollGamepads");
             Input::PollGamepads([this](Event& event) { OnEvent(event); });
+        }
+
+        // The runtime's events, then an empty frame, which the headset paces until frames have images
+        if (m_XRSystem && !m_XRSystem->Update())
+        {
+            TR_CORE_INFO("XR: the runtime asked '{}' to quit", m_Specification.Name);
+            RequestClose();
         }
 
         const auto l_Now = std::chrono::steady_clock::now();

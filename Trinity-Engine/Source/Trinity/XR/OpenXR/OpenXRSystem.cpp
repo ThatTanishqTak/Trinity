@@ -1,5 +1,6 @@
 #include "Trinity/XR/OpenXR/OpenXRSystem.hpp"
 
+#include "Trinity/Core/Log.hpp"
 #include "Trinity/Core/Memory.hpp"
 #include "Trinity/Core/Platform.hpp"
 #include "Trinity/XR/OpenXR/OpenXRUtilities.hpp"
@@ -10,6 +11,7 @@
 #include <cstring>
 #include <format>
 #include <initializer_list>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -61,6 +63,28 @@ namespace Trinity
             }
         }
 
+        // The engine's name for a runtime's format, or its number where the engine has none
+        std::string GetFormatName(const OpenXRGraphics& graphics, std::int64_t format)
+        {
+            for (std::uint8_t it_Format = 1; it_Format <= std::to_underlying(RHI::Format::BC7Srgb); ++it_Format)
+            {
+                if (graphics.ToNativeFormat(static_cast<RHI::Format>(it_Format)) == format)
+                {
+                    return std::string(RHI::ToString(static_cast<RHI::Format>(it_Format)));
+                }
+            }
+
+            return std::to_string(format);
+        }
+
+        // Numbered as OpenXR numbers them, from Idle to Exiting
+        XRSessionState ToSessionState(XrSessionState state)
+        {
+            const bool l_Known = state >= XR_SESSION_STATE_IDLE && state <= XR_SESSION_STATE_EXITING;
+
+            return l_Known ? static_cast<XRSessionState>(state) : XRSessionState::None;
+        }
+
         // Cut to fit, as OpenXR's names are fixed arrays ending in a null
         template<std::size_t N>
         void CopyName(char(&destination)[N], std::string_view name)
@@ -90,6 +114,7 @@ namespace Trinity
 
     OpenXRSystem::~OpenXRSystem()
     {
+        DestroySession();
         if (m_Instance != XR_NULL_HANDLE && m_Loader.GetFunctions().DestroyInstance != nullptr)
         {
             m_Loader.GetFunctions().DestroyInstance(m_Instance);
@@ -226,8 +251,202 @@ namespace Trinity
             m_Info.BlendModes.emplace_back(GetBlendModeName(it_Mode));
         }
 
+        if (l_Modes.empty())
+        {
+            return Unexpected{ std::format("{} has no blend mode", m_Info.System) };
+        }
+
+        // Opaque where offered, as the engine draws every pixel of its frames
+        m_BlendMode = std::ranges::find(l_Modes, XR_ENVIRONMENT_BLEND_MODE_OPAQUE) != l_Modes.end() ? XR_ENVIRONMENT_BLEND_MODE_OPAQUE : l_Modes.front();
         m_Info.Available = true;
 
         return {};
+    }
+
+    Expected<void, std::string> OpenXRSystem::RequireDevice(RHI::DeviceSpecification& specification)
+    {
+        Expected<Scope<OpenXRGraphics>, std::string> l_Graphics = CreateOpenXRGraphics(specification.API, m_Loader, m_Instance, m_System);
+        if (!l_Graphics)
+        {
+            return Unexpected{ l_Graphics.GetError() };
+        }
+
+        m_Graphics = std::move(*l_Graphics);
+
+        return m_Graphics->Require(specification);
+    }
+
+    Expected<void, std::string> OpenXRSystem::CreateSession(RHI::Device& device)
+    {
+        if (!m_Graphics)
+        {
+            return Unexpected{ std::string("the runtime's requirements were not asked for") };
+        }
+
+        const Expected<const void*, std::string> l_Binding = m_Graphics->Bind(device);
+        if (!l_Binding)
+        {
+            return Unexpected{ l_Binding.GetError() };
+        }
+
+        const OpenXRFunctions& l_XR = m_Loader.GetFunctions();
+        XrSessionCreateInfo l_Create = OpenXR::MakeInfo<XrSessionCreateInfo>(XR_TYPE_SESSION_CREATE_INFO);
+        l_Create.next = *l_Binding;
+        l_Create.systemId = m_System;
+        if (const XrResult l_Result = l_XR.CreateSession(m_Instance, &l_Create, &m_Session); XR_FAILED(l_Result))
+        {
+            m_Session = XR_NULL_HANDLE;
+
+            return Unexpected{ std::format("the OpenXR runtime made no session ({})", OpenXR::ToString(l_Result)) };
+        }
+
+        std::vector<std::int64_t> l_Formats;
+        if (const XrResult l_Result = OpenXR::Enumerate(l_Formats, std::int64_t{ 0 }, [&](std::uint32_t capacity, std::uint32_t* count, std::int64_t* items) { return l_XR.EnumerateSwapchainFormats(m_Session, capacity, count, items); }); XR_FAILED(l_Result))
+        {
+            return Unexpected{ std::format("xrEnumerateSwapchainFormats failed ({})", OpenXR::ToString(l_Result)) };
+        }
+
+        std::string l_Offered;
+        for (const std::int64_t it_Format : l_Formats)
+        {
+            l_Offered += std::format("{}{}", l_Offered.empty() ? "" : ", ", GetFormatName(*m_Graphics, it_Format));
+        }
+
+        // The engine's order, not the runtime's, as only some formats suit what the renderer writes
+        for (const RHI::Format it_Format : c_ImageFormats)
+        {
+            if (device.IsFormatSupported(it_Format, RHI::TextureUsage::RenderTarget) && std::ranges::find(l_Formats, m_Graphics->ToNativeFormat(it_Format)) != l_Formats.end())
+            {
+                m_Info.Format = RHI::ToString(it_Format);
+
+                break;
+            }
+        }
+
+        if (m_Info.Format.empty())
+        {
+            return Unexpected{ std::format("the OpenXR runtime offers no image format the engine draws to: {}", l_Offered) };
+        }
+
+        m_Info.BlendMode = GetBlendModeName(m_BlendMode);
+        TR_CORE_INFO("XR: image formats {}, using {}", l_Offered, m_Info.Format);
+        TR_CORE_INFO("XR: blend mode {}", m_Info.BlendMode);
+        SetSessionState(XRSessionState::Idle);
+
+        return {};
+    }
+
+    bool OpenXRSystem::Update()
+    {
+        if (m_Lost)
+        {
+            return true;
+        }
+
+        const OpenXRFunctions& l_XR = m_Loader.GetFunctions();
+        XrEventDataBuffer l_Event = OpenXR::MakeInfo<XrEventDataBuffer>(XR_TYPE_EVENT_DATA_BUFFER);
+        while (l_XR.PollEvent(m_Instance, &l_Event) == XR_SUCCESS)
+        {
+            if (l_Event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)
+            {
+                OnSessionStateChanged(reinterpret_cast<const XrEventDataSessionStateChanged&>(l_Event).state);
+            }
+            else if (l_Event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING)
+            {
+                TR_CORE_WARN("XR: the OpenXR runtime is going away, so the headset stops");
+                DestroySession();
+                m_Lost = true;
+
+                return true;
+            }
+
+            l_Event = OpenXR::MakeInfo<XrEventDataBuffer>(XR_TYPE_EVENT_DATA_BUFFER);
+        }
+
+        if (m_Running)
+        {
+            RunEmptyFrame();
+        }
+
+        return !m_Exiting;
+    }
+
+    void OpenXRSystem::OnSessionStateChanged(XrSessionState state)
+    {
+        SetSessionState(ToSessionState(state));
+
+        const OpenXRFunctions& l_XR = m_Loader.GetFunctions();
+        if (state == XR_SESSION_STATE_READY)
+        {
+            XrSessionBeginInfo l_Begin = OpenXR::MakeInfo<XrSessionBeginInfo>(XR_TYPE_SESSION_BEGIN_INFO);
+            l_Begin.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+            const XrResult l_Result = l_XR.BeginSession(m_Session, &l_Begin);
+            m_Running = XR_SUCCEEDED(l_Result);
+            if (!m_Running)
+            {
+                TR_CORE_ERROR("XR: xrBeginSession failed ({})", OpenXR::ToString(l_Result));
+            }
+        }
+        else if (state == XR_SESSION_STATE_STOPPING)
+        {
+            m_Running = false;
+            if (const XrResult l_Result = l_XR.EndSession(m_Session); XR_FAILED(l_Result))
+            {
+                TR_CORE_ERROR("XR: xrEndSession failed ({})", OpenXR::ToString(l_Result));
+            }
+        }
+        else if (state == XR_SESSION_STATE_EXITING)
+        {
+            // The person quit from the runtime's menu, so the program quits too
+            m_Running = false;
+            m_Exiting = true;
+        }
+        else if (state == XR_SESSION_STATE_LOSS_PENDING)
+        {
+            TR_CORE_WARN("XR: the OpenXR runtime lost the session, so the headset stops");
+            DestroySession();
+        }
+    }
+
+    // Begun and ended at once with no layers, which keeps the session running until frames have images
+    void OpenXRSystem::RunEmptyFrame()
+    {
+        const OpenXRFunctions& l_XR = m_Loader.GetFunctions();
+        XrFrameWaitInfo l_Wait = OpenXR::MakeInfo<XrFrameWaitInfo>(XR_TYPE_FRAME_WAIT_INFO);
+        XrFrameState l_Frame = OpenXR::MakeInfo<XrFrameState>(XR_TYPE_FRAME_STATE);
+        XrResult l_Result = l_XR.WaitFrame(m_Session, &l_Wait, &l_Frame);
+        if (XR_SUCCEEDED(l_Result))
+        {
+            ReportDisplayPeriod(l_Frame.predictedDisplayPeriod);
+            XrFrameBeginInfo l_Begin = OpenXR::MakeInfo<XrFrameBeginInfo>(XR_TYPE_FRAME_BEGIN_INFO);
+            l_Result = l_XR.BeginFrame(m_Session, &l_Begin);
+        }
+
+        // XR_FRAME_DISCARDED says the frame before was dropped, but this one has begun all the same
+        if (XR_SUCCEEDED(l_Result))
+        {
+            XrFrameEndInfo l_End = OpenXR::MakeInfo<XrFrameEndInfo>(XR_TYPE_FRAME_END_INFO);
+            l_End.displayTime = l_Frame.predictedDisplayTime;
+            l_End.environmentBlendMode = m_BlendMode;
+            l_Result = l_XR.EndFrame(m_Session, &l_End);
+        }
+
+        if (XR_FAILED(l_Result) && !m_FrameFailed)
+        {
+            m_FrameFailed = true;
+            TR_CORE_ERROR("XR: a frame failed ({}). Later failures are not logged", OpenXR::ToString(l_Result));
+        }
+    }
+
+    void OpenXRSystem::DestroySession()
+    {
+        if (m_Session != XR_NULL_HANDLE)
+        {
+            m_Loader.GetFunctions().DestroySession(m_Session);
+            m_Session = XR_NULL_HANDLE;
+        }
+
+        m_Running = false;
+        SetSessionState(XRSessionState::None);
     }
 }

@@ -5,6 +5,7 @@
 #include "Trinity/Core/Log.hpp"
 #include "Trinity/Core/Memory.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <format>
@@ -141,8 +142,33 @@ namespace Trinity
             Reset();
         }
 
-        bool D3D12Device::Initialize(std::string& error)
+        bool D3D12Device::Initialize(const DeviceSpecification& specification, std::string& error)
         {
+            // The headset's runtime renders on its own adapter, so no other is tried
+            if (specification.AdapterLUID)
+            {
+                const LUID l_Luid{ static_cast<DWORD>(*specification.AdapterLUID & 0xFFFFFFFFu), static_cast<LONG>(*specification.AdapterLUID >> 32) };
+                const D3D_FEATURE_LEVEL l_Level = std::max(D3D_FEATURE_LEVEL_12_0, static_cast<D3D_FEATURE_LEVEL>(specification.MinimumFeatureLevel));
+                ComPtr<IDXGIAdapter1> l_Adapter;
+                std::string l_Refusal;
+                const HRESULT l_Found = m_Factory.GetHandle()->EnumAdapterByLuid(l_Luid, IID_PPV_ARGS(&l_Adapter));
+                if (FAILED(l_Found))
+                {
+                    l_Refusal = std::format("no adapter has its LUID ({})", FormatResult(l_Found));
+                }
+                else if (UseAdapter(l_Adapter, l_Level, l_Refusal))
+                {
+                    EnableDebugMessages();
+
+                    return true;
+                }
+
+                TR_CORE_WARN("D3D12: refused the XR runtime's adapter: {}", l_Refusal);
+                error = std::format("the XR runtime's adapter was refused: {}", l_Refusal);
+
+                return false;
+            }
+
             std::string l_Skipped;
             ComPtr<IDXGIAdapter1> l_Adapter;
             for (UINT it_Index = 0; m_Factory.EnumerateAdapter(it_Index, l_Adapter); ++it_Index)
@@ -154,36 +180,13 @@ namespace Trinity
                     continue;
                 }
 
-                const std::string l_Name = ToUtf8(l_Description.Description);
-
-                ComPtr<ID3D12Device10> l_Device;
-                const HRESULT l_Result = ::D3D12CreateDevice(l_Adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&l_Device));
-                if (FAILED(l_Result))
+                std::string l_Refusal;
+                if (UseAdapter(l_Adapter, D3D_FEATURE_LEVEL_12_0, l_Refusal))
                 {
-                    l_Skipped += std::format("{}{}: no feature level 12_0 device ({})", l_Skipped.empty() ? "" : "; ", l_Name, FormatResult(l_Result));
-
-                    continue;
+                    break;
                 }
 
-                const AdapterSupport l_Support = QuerySupport(l_Device.Get());
-                const std::string l_Missing = GetMissingFeatures(l_Support);
-                if (!l_Missing.empty())
-                {
-                    l_Skipped += std::format("{}{}: no {}", l_Skipped.empty() ? "" : "; ", l_Name, l_Missing);
-
-                    continue;
-                }
-
-                m_Factory.SetAdapter(l_Adapter);
-                m_Device = l_Device;
-
-                m_Info.API = GraphicsAPI::D3D12;
-                m_Info.AdapterName = l_Name;
-                m_Info.VideoMemoryBytes = l_Description.DedicatedVideoMemory;
-
-                TR_CORE_INFO("D3D12: {}, {} video memory, feature level {}, Shader Model {}, binding tier {}", l_Name, Memory::FormatBytes(m_Info.VideoMemoryBytes), FormatFeatureLevel(l_Support.FeatureLevel), FormatShaderModel(l_Support.ShaderModel), static_cast<int>(l_Support.BindingTier));
-
-                break;
+                l_Skipped += std::format("{}{}", l_Skipped.empty() ? "" : "; ", l_Refusal);
             }
 
             if (!m_Device)
@@ -194,6 +197,42 @@ namespace Trinity
             }
 
             EnableDebugMessages();
+
+            return true;
+        }
+
+        bool D3D12Device::UseAdapter(const ComPtr<IDXGIAdapter1>& adapter, D3D_FEATURE_LEVEL level, std::string& refusal)
+        {
+            DXGI_ADAPTER_DESC1 l_Description{};
+            adapter->GetDesc1(&l_Description);
+            const std::string l_Name = ToUtf8(l_Description.Description);
+
+            ComPtr<ID3D12Device10> l_Device;
+            const HRESULT l_Result = ::D3D12CreateDevice(adapter.Get(), level, IID_PPV_ARGS(&l_Device));
+            if (FAILED(l_Result))
+            {
+                refusal = std::format("{}: no feature level {} device ({})", l_Name, FormatFeatureLevel(level), FormatResult(l_Result));
+
+                return false;
+            }
+
+            const AdapterSupport l_Support = QuerySupport(l_Device.Get());
+            const std::string l_Missing = GetMissingFeatures(l_Support);
+            if (!l_Missing.empty())
+            {
+                refusal = std::format("{}: no {}", l_Name, l_Missing);
+
+                return false;
+            }
+
+            m_Factory.SetAdapter(adapter);
+            m_Device = l_Device;
+
+            m_Info.API = GraphicsAPI::D3D12;
+            m_Info.AdapterName = l_Name;
+            m_Info.VideoMemoryBytes = l_Description.DedicatedVideoMemory;
+
+            TR_CORE_INFO("D3D12: {}, {} video memory, feature level {}, Shader Model {}, binding tier {}", l_Name, Memory::FormatBytes(m_Info.VideoMemoryBytes), FormatFeatureLevel(l_Support.FeatureLevel), FormatShaderModel(l_Support.ShaderModel), static_cast<int>(l_Support.BindingTier));
 
             return true;
         }

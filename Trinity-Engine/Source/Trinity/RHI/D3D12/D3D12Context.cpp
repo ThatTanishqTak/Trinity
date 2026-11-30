@@ -112,7 +112,7 @@ namespace Trinity
 
         bool D3D12Context::Initialize(const DeviceSpecification& specification, std::string& error)
         {
-            if (!m_Factory.Initialize(specification, error) || !m_Device.Initialize(error))
+            if (!m_Factory.Initialize(specification, error) || !m_Device.Initialize(specification, error))
             {
                 return false;
             }

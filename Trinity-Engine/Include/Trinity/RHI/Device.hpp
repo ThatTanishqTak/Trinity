@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -40,6 +41,11 @@ namespace Trinity
 
             // In the virtual file system. Empty keeps no pipeline cache between runs
             std::string PipelineCachePath;
+
+            // An XR runtime's adapter, by its LUID. Set, no other adapter is tried
+            std::optional<std::uint64_t> AdapterLUID;
+            // The D3D_FEATURE_LEVEL an XR runtime needs on D3D12. 0 leaves the engine's own 12_0
+            std::uint32_t MinimumFeatureLevel = 0;
         };
 
         struct DeviceInfo

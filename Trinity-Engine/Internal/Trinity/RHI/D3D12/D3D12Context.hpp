@@ -97,6 +97,7 @@ namespace Trinity
 
             [[nodiscard]] IDXGIFactory6* GetFactory() const { return m_Factory.GetHandle(); }
             [[nodiscard]] ID3D12CommandQueue* GetQueue() const { return m_Queue.GetHandle(); }
+            [[nodiscard]] ID3D12Device10* GetDeviceHandle() const { return m_Device.GetHandle(); }
             [[nodiscard]] bool IsTearingSupported() const { return m_Factory.IsTearingSupported(); }
             [[nodiscard]] bool IsInFrame() const { return m_InFrame; }
 
