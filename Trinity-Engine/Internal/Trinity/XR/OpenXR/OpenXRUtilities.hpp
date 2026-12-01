@@ -22,6 +22,8 @@ namespace Trinity
 
         // As XR_ERROR_RUNTIME_UNAVAILABLE. Unlike xrResultToString, it needs no instance
         [[nodiscard]] std::string_view ToString(XrResult result);
+        // As XR_TYPE_EVENT_DATA_EVENTS_LOST. Unlike xrStructureTypeToString, it needs no instance
+        [[nodiscard]] std::string_view ToString(XrStructureType type);
 
         // OpenXR's two calls, the count and then the items, made as call(capacity, count, items)
         template<typename T, typename F>

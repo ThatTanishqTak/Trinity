@@ -4,6 +4,7 @@
 #include "Trinity/XR/OpenXR/OpenXRLoader.hpp"
 #include "Trinity/XR/XRSystem.hpp"
 
+#include <chrono>
 #include <string>
 
 namespace Trinity
@@ -42,5 +43,10 @@ namespace Trinity
         bool m_Exiting = false;
         bool m_Lost = false;
         bool m_FrameFailed = false;
+        bool m_PollFailed = false;
+        // When the state last changed, as Update saw it, for the warning about a session left Idle
+        XRSessionState m_WatchedState = XRSessionState::None;
+        std::chrono::steady_clock::time_point m_StateSince;
+        bool m_IdleReported = false;
     };
 }

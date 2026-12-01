@@ -6,6 +6,7 @@
 #include "Trinity/XR/OpenXR/OpenXRUtilities.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -20,6 +21,9 @@ namespace Trinity
 {
     namespace
     {
+        // How long a session may wait in Idle before the log says so, once for each wait
+        constexpr std::chrono::seconds c_IdleWarning{ 10 };
+
         // The extension binding a device of this API to the runtime. Null where OpenXR has none
         const char* GetBindingExtension(GraphicsAPI api)
         {
@@ -345,8 +349,20 @@ namespace Trinity
 
         const OpenXRFunctions& l_XR = m_Loader.GetFunctions();
         XrEventDataBuffer l_Event = OpenXR::MakeInfo<XrEventDataBuffer>(XR_TYPE_EVENT_DATA_BUFFER);
-        while (l_XR.PollEvent(m_Instance, &l_Event) == XR_SUCCESS)
+        while (true)
         {
+            const XrResult l_Polled = l_XR.PollEvent(m_Instance, &l_Event);
+            if (l_Polled != XR_SUCCESS)
+            {
+                if (XR_FAILED(l_Polled) && !m_PollFailed)
+                {
+                    m_PollFailed = true;
+                    TR_CORE_ERROR("XR: xrPollEvent failed ({}). Later failures are not logged", OpenXR::ToString(l_Polled));
+                }
+
+                break;
+            }
+
             if (l_Event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)
             {
                 OnSessionStateChanged(reinterpret_cast<const XrEventDataSessionStateChanged&>(l_Event).state);
@@ -359,8 +375,30 @@ namespace Trinity
 
                 return true;
             }
+            else if (l_Event.type == XR_TYPE_EVENT_DATA_EVENTS_LOST)
+            {
+                TR_CORE_WARN("XR: the runtime dropped {} event(s) the engine read too late", reinterpret_cast<const XrEventDataEventsLost&>(l_Event).lostEventCount);
+            }
+            else
+            {
+                TR_CORE_INFO("XR: the runtime sent {}, which the engine does not use yet", OpenXR::ToString(l_Event.type));
+            }
 
             l_Event = OpenXR::MakeInfo<XrEventDataBuffer>(XR_TYPE_EVENT_DATA_BUFFER);
+        }
+
+        // A runtime leaves a session Idle while it will not show it, as with the headset off or asleep
+        const auto l_Now = std::chrono::steady_clock::now();
+        if (m_State != m_WatchedState)
+        {
+            m_WatchedState = m_State;
+            m_StateSince = l_Now;
+            m_IdleReported = false;
+        }
+        else if (m_State == XRSessionState::Idle && !m_IdleReported && l_Now - m_StateSince >= c_IdleWarning)
+        {
+            m_IdleReported = true;
+            TR_CORE_WARN("XR: the session is still Idle after {} s, as the runtime has not readied it", c_IdleWarning.count());
         }
 
         if (m_Running)
