@@ -172,6 +172,7 @@ private:
     std::uint32_t m_XRRestarts = 0;
     std::uint64_t m_XRPhaseFrame = 0;
     float m_XRSeconds = 0.0f;
+    float m_XRFocusedSeconds = 0.0f;
 
     float m_ClearHue = 0.0f;
     float m_SecondsSinceReport = 0.0f;

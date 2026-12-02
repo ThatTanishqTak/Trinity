@@ -624,6 +624,8 @@ div, img { position: absolute; display: block; }
     constexpr std::uint32_t c_XRRestartCount = 10;
     // Frames a session stays focused before it is counted or ended, so its releases are through
     constexpr std::uint64_t c_XRSettleFrames = Trinity::RHI::c_FramesInFlight + 4;
+    // And seconds, so a runtime's own threads and pipes for each session have settled too
+    constexpr float c_XRSettleSeconds = 1.0f;
 
     // What XR found as the Sandbox started, once --xr asks for it
     void ReportXR()
@@ -3462,12 +3464,14 @@ bool SandboxLayer::UpdateXR(Trinity::Timestep timestep)
     const bool l_Focused = l_Application.GetXRSessionState() == Trinity::XRSessionState::Focused;
     const std::uint64_t l_Frames = l_Application.GetFrameCount() - m_XRPhaseFrame;
     m_XRSeconds += timestep.GetSeconds();
+    m_XRFocusedSeconds = l_Focused ? m_XRFocusedSeconds + timestep.GetSeconds() : 0.0f;
     const bool l_TimedOut = m_XRSeconds > c_XRTimeoutSeconds;
     const auto a_Enter = [this, &l_Application](XRPhase phase)
     {
         m_XRPhase = phase;
         m_XRPhaseFrame = l_Application.GetFrameCount();
         m_XRSeconds = 0.0f;
+        m_XRFocusedSeconds = 0.0f;
     };
 
     switch (m_XRPhase)
@@ -3523,7 +3527,7 @@ bool SandboxLayer::UpdateXR(Trinity::Timestep timestep)
         }
         case XRPhase::Restarting:
         {
-            if (l_Focused && l_Frames >= c_XRSettleFrames)
+            if (l_Focused && l_Frames >= c_XRSettleFrames && m_XRFocusedSeconds >= c_XRSettleSeconds)
             {
                 if (m_XRRestarts == c_XRWarmUpRestarts)
                 {
@@ -3623,9 +3627,11 @@ SandboxLayer::XRCounts SandboxLayer::TakeXRCounts() const
     return l_Counts;
 }
 
-// Every count as it was after the warm-up restarts, or each one that is not
+// Every count as it was after the warm-up restarts, or each one that is not. A real runtime's own
+// handles are counted with the engine's, so a change there is only a warning
 void SandboxLayer::CheckXRCounts()
 {
+    const Trinity::XRInfo& l_XR = Trinity::Application::Get().GetXRInfo();
     const XRCounts l_After = TakeXRCounts();
     const Trinity::RHI::DeviceCounts& l_Device = l_After.Device;
     const std::uint32_t l_Handles = l_After.Handles;
@@ -3646,7 +3652,15 @@ void SandboxLayer::CheckXRCounts()
     a_Compare("samplers", l_Before.Samplers, l_Device.Samplers);
     a_Compare("query pools", l_Before.QueryPools, l_Device.QueryPools);
     a_Compare("descriptors", l_Before.Descriptors, l_Device.Descriptors);
-    a_Compare("handles", m_XRCounts.Handles, l_Handles);
+    if (l_XR.Simulated)
+    {
+        a_Compare("handles", m_XRCounts.Handles, l_Handles);
+    }
+    else if (m_XRCounts.Handles != l_Handles)
+    {
+        TR_WARN("XR cycles: handles {} -> {}, which include {}'s own", m_XRCounts.Handles, l_Handles, l_XR.Runtime);
+    }
+
     for (std::size_t it_Tag = 0; it_Tag < m_XRCounts.Tags.size(); ++it_Tag)
     {
         const Trinity::MemoryTag l_Tag = static_cast<Trinity::MemoryTag>(it_Tag);
