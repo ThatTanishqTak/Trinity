@@ -54,6 +54,35 @@ namespace Trinity
     {
         return static_cast<std::int64_t>(RHI::ToDXGIFormat(format));
     }
+
+    // The runtime may make an sRGB image typeless, so copies use the resource's own format
+    Expected<std::vector<RHI::TextureHandle>, std::string> OpenXRD3D12Graphics::WrapImages(RHI::Device& device, XrSwapchain swapchain, RHI::Format format, std::uint32_t width, std::uint32_t height)
+    {
+        const OpenXRFunctions& l_XR = m_Loader.GetFunctions();
+        std::vector<XrSwapchainImageD3D12KHR> l_Images;
+        if (const XrResult l_Result = OpenXR::Enumerate(l_Images, OpenXR::MakeInfo<XrSwapchainImageD3D12KHR>(XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR), [&](std::uint32_t capacity, std::uint32_t* count, XrSwapchainImageD3D12KHR* items) { return l_XR.EnumerateSwapchainImages(swapchain, capacity, count, reinterpret_cast<XrSwapchainImageBaseHeader*>(items)); }); XR_FAILED(l_Result))
+        {
+            return Unexpected{ std::format("xrEnumerateSwapchainImages failed ({})", OpenXR::ToString(l_Result)) };
+        }
+
+        RHI::D3D12Context& l_Context = static_cast<RHI::D3D12Context&>(device);
+        std::vector<RHI::TextureHandle> l_Textures;
+        for (const XrSwapchainImageD3D12KHR& it_Image : l_Images)
+        {
+            l_Textures.push_back(l_Context.AddSwapChainBuffer(it_Image.texture, format, RHI::GetResourceDescription(it_Image.texture).Format, width, height));
+        }
+
+        return l_Textures;
+    }
+
+    void OpenXRD3D12Graphics::UnwrapImages(RHI::Device& device, std::span<const RHI::TextureHandle> textures)
+    {
+        RHI::D3D12Context& l_Context = static_cast<RHI::D3D12Context&>(device);
+        for (const RHI::TextureHandle it_Texture : textures)
+        {
+            l_Context.RemoveSwapChainBuffer(it_Texture);
+        }
+    }
 }
 
 #endif

@@ -118,6 +118,10 @@ namespace Trinity
         [[nodiscard]] const ApplicationSpecification& GetSpecification() const { return m_Specification; }
         // What XR found as the application started
         [[nodiscard]] const XRInfo& GetXRInfo() const { return m_XRInfo; }
+        // None without a headset
+        [[nodiscard]] XRSessionState GetXRSessionState() const;
+        // Once this frame has ended, the headset's session ends and another is made. False without one
+        bool RestartXRSession();
         [[nodiscard]] std::uint64_t GetFrameCount() const { return m_FrameCount; }
 
         [[nodiscard]] static Application& Get();
@@ -149,6 +153,7 @@ namespace Trinity
         int m_ExitCode = 0;
         bool m_Running = true;
         bool m_Minimized = false;
+        bool m_XRRestart = false;
 
         static Application* s_Instance;
 

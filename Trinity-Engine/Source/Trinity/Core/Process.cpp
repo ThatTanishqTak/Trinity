@@ -156,6 +156,11 @@ namespace Trinity
             return Platform::GetProcessID();
         }
 
+        std::uint32_t GetOpenHandleCount()
+        {
+            return Platform::GetOpenHandleCount();
+        }
+
         bool IsDebuggerAttached()
         {
             return Platform::IsDebuggerAttached();

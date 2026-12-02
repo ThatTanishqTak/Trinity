@@ -94,6 +94,8 @@ namespace Trinity
 
             [[nodiscard]] const DeviceInfo& GetInfo() const override { return m_Info; }
             [[nodiscard]] std::vector<MemoryHeapBudget> GetMemoryBudget() const override { return {}; }
+            // With no descriptors to count
+            [[nodiscard]] DeviceCounts GetCounts() const override;
 
             [[nodiscard]] BufferHandle CreateBuffer(const BufferDescription& description) override;
             void DestroyBuffer(BufferHandle buffer) override;

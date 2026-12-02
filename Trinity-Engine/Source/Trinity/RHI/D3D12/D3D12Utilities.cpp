@@ -124,6 +124,18 @@ namespace Trinity
             return l_Result;
         }
 
+        // MinGW's headers hand the description back through a pointer, as its ABI needs
+        D3D12_RESOURCE_DESC GetResourceDescription(ID3D12Resource* resource)
+        {
+#if defined(_MSC_VER) || !defined(_WIN32)
+            return resource->GetDesc();
+#else
+            D3D12_RESOURCE_DESC l_Description{};
+
+            return *resource->GetDesc(&l_Description);
+#endif
+        }
+
         void SetDebugName(ID3D12Resource* resource, std::string_view name)
         {
             if (!name.empty())

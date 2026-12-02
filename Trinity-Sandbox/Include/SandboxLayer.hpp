@@ -2,8 +2,10 @@
 
 #include <Trinity.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <random>
 #include <string_view>
 #include <vector>
@@ -20,6 +22,7 @@ public:
     void OnPrepareRender(Trinity::RHI::CommandList& commands) override;
     void OnRender(Trinity::RHI::CommandList& commands) override;
     void OnBuildFrameGraph(Trinity::FrameGraph& graph, Trinity::FrameGraphTexture sceneColor) override;
+    void OnRenderHeadset(Trinity::RHI::CommandList& commands, std::uint32_t eye, std::uint32_t width, std::uint32_t height) override;
 
 private:
     enum class SpritePhase : std::uint8_t
@@ -39,6 +42,25 @@ private:
         Churning,
         Settling,
         Done
+    };
+
+    // Before the other checks: the focused session's eyes read back, then the session made ten times
+    enum class XRPhase : std::uint8_t
+    {
+        Off,
+        Waiting,
+        Capturing,
+        Settling,
+        Restarting,
+        Done
+    };
+
+    // What a session made and destroyed again must leave as it was
+    struct XRCounts
+    {
+        Trinity::RHI::DeviceCounts Device;
+        std::uint32_t Handles = 0;
+        std::array<Trinity::MemoryTagStats, static_cast<std::size_t>(Trinity::MemoryTag::Count)> Tags{};
     };
 
     // The reference document is drawn in a view of its own, copied out a frame later, then read back
@@ -92,6 +114,13 @@ private:
     void CheckGameUI();
     void EndGameUI();
     void DestroyTestAssets();
+    void CreateHeadsetMarkers();
+    // True while the headset's checks hold the others back
+    [[nodiscard]] bool UpdateXR(Trinity::Timestep timestep);
+    void CheckHeadsetCapture();
+    [[nodiscard]] XRCounts TakeXRCounts() const;
+    void CheckXRCounts();
+    void EndXRChecks();
 
     Trinity::Scope<Trinity::AssetRegistry> m_SpriteRegistry;
     Trinity::Scope<Trinity::Scene> m_SpriteScene;
@@ -135,6 +164,14 @@ private:
     std::uint32_t m_ResizeWidth = 0;
     std::uint32_t m_ResizeHeight = 0;
     std::uint64_t m_ResizeBytesMiddle = 0;
+
+    Trinity::RHI::PipelineHandle m_MarkerPipeline;
+    XRPhase m_XRPhase = XRPhase::Off;
+    std::array<std::optional<Trinity::ViewCapture>, Trinity::Renderer::c_HeadsetEyes> m_XRCaptures{};
+    XRCounts m_XRCounts;
+    std::uint32_t m_XRRestarts = 0;
+    std::uint64_t m_XRPhaseFrame = 0;
+    float m_XRSeconds = 0.0f;
 
     float m_ClearHue = 0.0f;
     float m_SecondsSinceReport = 0.0f;

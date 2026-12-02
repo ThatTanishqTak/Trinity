@@ -40,6 +40,8 @@ namespace Trinity
             [[nodiscard]] std::uint32_t AddSamplerDescriptor(VkSampler sampler);
             void FreeResourceIndex(std::uint32_t index);
             void FreeSamplerIndex(std::uint32_t index);
+            // Resource and sampler indices in use
+            [[nodiscard]] std::uint32_t GetCount() const { return m_ResourceIndices.GetCount() + m_SamplerIndices.GetCount(); }
 
             [[nodiscard]] VkPipelineLayout GetPipelineLayout() const { return m_PipelineLayout; }
             [[nodiscard]] VkDescriptorSet GetSet() const { return m_Set; }

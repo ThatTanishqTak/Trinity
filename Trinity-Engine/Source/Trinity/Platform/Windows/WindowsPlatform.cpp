@@ -457,6 +457,13 @@ namespace Trinity
             return static_cast<std::uint32_t>(::GetCurrentProcessId());
         }
 
+        std::uint32_t GetOpenHandleCount()
+        {
+            DWORD l_Count = 0;
+
+            return ::GetProcessHandleCount(::GetCurrentProcess(), &l_Count) ? static_cast<std::uint32_t>(l_Count) : 0;
+        }
+
         bool IsDebuggerAttached()
         {
             return ::IsDebuggerPresent() != FALSE;

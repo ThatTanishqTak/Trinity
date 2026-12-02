@@ -46,6 +46,12 @@ namespace Trinity
                 }
             }
 
+            // The indices in use now
+            [[nodiscard]] std::uint32_t GetCount() const
+            {
+                return m_Next - static_cast<std::uint32_t>(m_FreeIndices.size());
+            }
+
         private:
             std::uint32_t m_Capacity = 0;
             std::uint32_t m_Next = 0;

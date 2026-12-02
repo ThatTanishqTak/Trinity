@@ -276,6 +276,13 @@ namespace Trinity
             return { l_Buffer->Mapped, static_cast<std::size_t>(l_Buffer->Size) };
         }
 
+        DeviceCounts D3D12Context::GetCounts() const
+        {
+            const std::size_t l_Descriptors = std::size_t{ m_RenderTargetViews.GetCount() } + m_DepthStencilViews.GetCount() + m_ResourceHeap.GetCount() + m_SamplerHeap.GetCount();
+
+            return { m_Buffers.GetCount(), m_Textures.GetCount(), m_Pipelines.GetCount(), m_Samplers.GetCount(), m_QueryPools.GetCount(), l_Descriptors };
+        }
+
         bool D3D12Context::IsFormatSupported(Format format, TextureUsage usage, std::uint32_t sampleCount) const
         {
             return D3D12Texture::IsFormatSupported(m_Device, format, usage, sampleCount);

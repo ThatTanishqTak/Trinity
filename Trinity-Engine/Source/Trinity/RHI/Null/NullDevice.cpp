@@ -305,6 +305,11 @@ namespace Trinity
             return { l_Buffer->Mapped, static_cast<std::size_t>(l_Buffer->Size) };
         }
 
+        DeviceCounts NullDevice::GetCounts() const
+        {
+            return { m_Buffers.GetCount(), m_Textures.GetCount(), m_Pipelines.GetCount(), m_Samplers.GetCount(), m_QueryPools.GetCount(), 0 };
+        }
+
         // What every GPU allows: a compressed format is only sampled and copied, and depth is never colour
         bool NullDevice::IsFormatSupported(Format format, TextureUsage usage, std::uint32_t sampleCount) const
         {

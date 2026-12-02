@@ -37,6 +37,7 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace Trinity
@@ -745,12 +746,15 @@ namespace Trinity
             Input::PollGamepads([this](Event& event) { OnEvent(event); });
         }
 
-        // The runtime's events, then an empty frame, which the headset paces until frames have images
+        // The runtime's events, then the headset's frame, which waits for the headset while it runs
         if (m_XRSystem && !m_XRSystem->Update())
         {
             TR_CORE_INFO("XR: the runtime asked '{}' to quit", m_Specification.Name);
             RequestClose();
         }
+
+        const XRFrame l_XRFrame = m_XRSystem ? m_XRSystem->BeginFrame() : XRFrame{};
+        bool l_XRDrawn = false;
 
         const auto l_Now = std::chrono::steady_clock::now();
         const Timestep l_Timestep(std::chrono::duration_cast<std::chrono::nanoseconds>(l_Now - m_LastFrameTime));
@@ -776,7 +780,26 @@ namespace Trinity
                 m_GameUI->Update(l_Timestep);
             }
 
+            if (l_XRFrame.Draw)
+            {
+                m_Renderer->SetHeadsetEyes(l_XRFrame.Eyes);
+            }
+
             m_Renderer->RenderFrame(m_LayerStack);
+            l_XRDrawn = l_XRFrame.Draw && m_Renderer->DrewHeadset();
+        }
+
+        // Every begun frame ends, showing the eyes only when this frame drew them
+        if (l_XRFrame.Begun)
+        {
+            m_XRSystem->EndFrame(l_XRDrawn);
+        }
+
+        if (std::exchange(m_XRRestart, false) && m_XRSystem)
+        {
+            TR_CORE_INFO("XR: the session ends and is made again");
+            m_XRSystem->DestroySession();
+            StartXRSession();
         }
 
         // Sound keeps its time while the window is minimized too
@@ -791,6 +814,18 @@ namespace Trinity
         {
             Close();
         }
+    }
+
+    XRSessionState Application::GetXRSessionState() const
+    {
+        return m_XRSystem ? m_XRSystem->GetSessionState() : XRSessionState::None;
+    }
+
+    bool Application::RestartXRSession()
+    {
+        m_XRRestart = m_XRSystem != nullptr;
+
+        return m_XRRestart;
     }
 
     void Application::OnEvent(Event& event)

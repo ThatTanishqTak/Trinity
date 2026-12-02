@@ -280,6 +280,14 @@ namespace Trinity
             }
 
             l_Barrier.Flags = before == ResourceState::Undefined ? D3D12_TEXTURE_BARRIER_FLAG_DISCARD : D3D12_TEXTURE_BARRIER_FLAG_NONE;
+            // A simultaneous-access texture stays in COMMON, which takes every access it is used for
+            if (l_Texture->SimultaneousAccess)
+            {
+                l_Barrier.LayoutBefore = D3D12_BARRIER_LAYOUT_COMMON;
+                l_Barrier.LayoutAfter = D3D12_BARRIER_LAYOUT_COMMON;
+                l_Barrier.Flags = D3D12_TEXTURE_BARRIER_FLAG_NONE;
+            }
+
             if (m_Role == CommandListRole::Uploads)
             {
                 TR_CORE_ASSERT(!IsInUse(before), "An uploaded texture moves into a copy state from Undefined.");

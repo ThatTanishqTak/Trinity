@@ -21,6 +21,7 @@ namespace Trinity
 
             [[nodiscard]] std::uint32_t Allocate();
             void Free(std::uint32_t index);
+            [[nodiscard]] std::uint32_t GetCount() const { return m_Indices.GetCount(); }
 
             [[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE GetHandle(std::uint32_t index) const;
             [[nodiscard]] ID3D12DescriptorHeap* GetHeap() const { return m_Heap.Get(); }

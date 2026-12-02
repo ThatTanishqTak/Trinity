@@ -16,6 +16,8 @@
 #include "Trinity/Renderer/GraphicsAPI.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstring>
 #include <format>
 #include <optional>
@@ -31,6 +33,9 @@ namespace Trinity
 
         constexpr RHI::Format c_SceneFormat = RHI::Format::RGBA16Float;
         constexpr RHI::Format c_DisplayFormat = RHI::Format::RGBA8Unorm;
+        // What each headset eye is cleared to before the layers draw into it
+        constexpr std::array<float, 4> c_HeadsetClearColor{ 0.0f, 0.0f, 0.0f, 1.0f };
+        constexpr std::array<std::string_view, Renderer::c_HeadsetEyes> c_HeadsetEyeNames{ "Left eye", "Right eye" };
 
         // Laid out as Tonemap.slang reads it
         struct TonemapPushData
@@ -230,6 +235,14 @@ namespace Trinity
         m_Views.clear();
         m_Device.DestroyPipeline(m_CopyPipeline);
         m_Device.DestroyTexture(m_OffscreenTarget);
+        for (const HeadsetCapture& it_Capture : m_HeadsetCaptures)
+        {
+            for (const RHI::BufferHandle it_Readback : it_Capture.Readbacks)
+            {
+                m_Device.DestroyBuffer(it_Readback);
+            }
+        }
+
         m_Device.WaitIdle();
     }
 
@@ -237,11 +250,13 @@ namespace Trinity
     {
         TR_PROFILE_FUNCTION();
 
+        m_HeadsetDrawn = false;
         if (m_Window.GetWidth() == 0 || m_Window.GetHeight() == 0)
         {
 #if TR_DEBUG_DRAW
             DebugDrawBuffer::Clear();
 #endif
+            m_HeadsetEyes.clear();
 
             return;
         }
@@ -255,6 +270,8 @@ namespace Trinity
             ReadDepthPick(*it_View);
             ReadCapture(*it_View);
         }
+
+        ReadHeadsetCaptures();
 
         // The loaders' uploads are sent now. The overlay's change every frame, so stay in the frame's list
         {
@@ -358,6 +375,7 @@ namespace Trinity
         }
 
         AddAddedOutputPasses();
+        AddHeadsetPasses(layers);
     }
 
     // Targets are imported in the state the last frame left them, and end as shader resources
@@ -847,6 +865,117 @@ namespace Trinity
         View* l_View = FindView(view);
 
         return l_View != nullptr ? std::exchange(l_View->Captured, std::nullopt) : std::nullopt;
+    }
+
+    void Renderer::SetHeadsetEyes(std::span<const HeadsetEye> eyes)
+    {
+        m_HeadsetEyes.assign(eyes.begin(), eyes.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(eyes.size(), c_HeadsetEyes)));
+    }
+
+    std::optional<ViewCapture> Renderer::TakeHeadsetCapture(std::uint32_t eye)
+    {
+        return eye < m_HeadsetCaptures.size() ? std::exchange(m_HeadsetCaptures[eye].Captured, std::nullopt) : std::nullopt;
+    }
+
+    // Each eye is cleared, then every layer draws into it. The runtime takes it as a render target
+    void Renderer::AddHeadsetPasses(LayerStack& layers)
+    {
+        m_HeadsetDrawn = !m_HeadsetEyes.empty();
+        const bool l_Capture = m_HeadsetDrawn && std::exchange(m_HeadsetCaptureWanted, false);
+        FrameGraph& l_Graph = *m_FrameGraph;
+        for (std::uint32_t it_Eye = 0; it_Eye < m_HeadsetEyes.size(); ++it_Eye)
+        {
+            const HeadsetEye& l_Eye = m_HeadsetEyes[it_Eye];
+            RHI::TextureDescription l_Description = GetOutputDescription(l_Eye.Width, l_Eye.Height, l_Eye.Format);
+            l_Description.Usage = l_Description.Usage | RHI::TextureUsage::CopySource;
+            l_Description.DebugName = c_HeadsetEyeNames[it_Eye];
+
+            const FrameGraphTexture l_Target = l_Graph.ImportTexture(c_HeadsetEyeNames[it_Eye], l_Eye.Texture, l_Description, l_Eye.State, RHI::ResourceState::RenderTarget);
+            l_Graph.AddPass(c_HeadsetEyeNames[it_Eye], FrameGraphPassType::Raster, [l_Target](FrameGraphPassBuilder& builder)
+            {
+                builder.AddColorAttachment({ l_Target, RHI::LoadOp::Clear, c_HeadsetClearColor });
+            }, [&layers, it_Eye](const FrameGraphContext& context)
+            {
+                RHI::CommandList& l_Commands = context.GetCommands();
+                for (const Scope<Layer>& it_Layer : layers)
+                {
+                    TR_GPU_LABEL(l_Commands, it_Layer->GetName());
+                    it_Layer->OnRenderHeadset(l_Commands, it_Eye, context.GetWidth(), context.GetHeight());
+                }
+            });
+
+            if (l_Capture)
+            {
+                AddHeadsetCapturePass(it_Eye, l_Target, l_Description);
+            }
+        }
+
+        m_HeadsetEyes.clear();
+    }
+
+    // As a view's capture, into a readback for this frame's slot, read c_FramesInFlight frames later
+    void Renderer::AddHeadsetCapturePass(std::uint32_t eye, FrameGraphTexture target, const RHI::TextureDescription& description)
+    {
+        HeadsetCapture& l_Capture = m_HeadsetCaptures[eye];
+        const std::size_t l_Slot = static_cast<std::size_t>(m_FrameCount % RHI::c_FramesInFlight);
+        const std::uint64_t l_Size = RHI::GetTextureCopySize(description.TextureFormat, description.Width, description.Height);
+        m_Device.DestroyBuffer(l_Capture.Readbacks[l_Slot]);
+
+        RHI::BufferDescription l_Description;
+        l_Description.Size = l_Size;
+        l_Description.Memory = RHI::MemoryType::Readback;
+        l_Description.DebugName = "Headset capture readback";
+        l_Capture.Readbacks[l_Slot] = m_Device.CreateBuffer(l_Description);
+        if (!l_Capture.Readbacks[l_Slot])
+        {
+            TR_CORE_ERROR("Renderer: no readback buffer for the {}, it is not captured", c_HeadsetEyeNames[eye]);
+
+            return;
+        }
+
+        l_Capture.Copied[l_Slot] = description;
+        FrameGraph& l_Graph = *m_FrameGraph;
+        const FrameGraphBuffer l_Readback = l_Graph.ImportBuffer("Headset capture readback", l_Capture.Readbacks[l_Slot], l_Size, RHI::ResourceState::CopyDestination, RHI::ResourceState::CopyDestination);
+        l_Graph.AddPass("Headset capture", FrameGraphPassType::Copy, [target, l_Readback](FrameGraphPassBuilder& builder)
+        {
+            builder.Read(target, RHI::ResourceState::CopySource);
+            builder.Write(l_Readback, RHI::ResourceState::CopyDestination);
+            builder.SetSideEffect();
+        }, [target, l_Readback](const FrameGraphContext& context)
+        {
+            context.GetCommands().CopyTextureToBuffer(context.GetTexture(target), 0, 0, context.GetBuffer(l_Readback), 0);
+        });
+    }
+
+    // The rows as the eye's format stores them, without the copy's padding
+    void Renderer::ReadHeadsetCaptures()
+    {
+        const std::size_t l_Slot = static_cast<std::size_t>(m_FrameCount % RHI::c_FramesInFlight);
+        for (HeadsetCapture& it_Capture : m_HeadsetCaptures)
+        {
+            const std::optional<RHI::TextureDescription> l_Copied = std::exchange(it_Capture.Copied[l_Slot], std::nullopt);
+            if (!l_Copied)
+            {
+                continue;
+            }
+
+            const std::span<const std::byte> l_Data = m_Device.GetMappedData(it_Capture.Readbacks[l_Slot]);
+            const std::uint64_t l_Pitch = RHI::GetTextureCopyRowPitch(l_Copied->TextureFormat, l_Copied->Width);
+            const std::size_t l_Row = static_cast<std::size_t>(l_Copied->Width) * RHI::GetFormatSize(l_Copied->TextureFormat);
+            if (l_Data.size() >= l_Pitch * l_Copied->Height)
+            {
+                ViewCapture l_Capture{ l_Copied->Width, l_Copied->Height, std::vector<std::byte>(l_Row * l_Copied->Height) };
+                for (std::uint32_t it_Row = 0; it_Row < l_Copied->Height; ++it_Row)
+                {
+                    std::memcpy(l_Capture.Pixels.data() + l_Row * it_Row, l_Data.data() + l_Pitch * it_Row, l_Row);
+                }
+
+                it_Capture.Captured = std::move(l_Capture);
+            }
+
+            m_Device.DestroyBuffer(it_Capture.Readbacks[l_Slot]);
+            it_Capture.Readbacks[l_Slot] = {};
+        }
     }
 
     void Renderer::RequestDepthPick(glm::uvec2 pixel, ViewID view)

@@ -42,6 +42,8 @@ namespace Trinity
             D3D12DescriptorIndices DepthStencilViews;
             std::uint32_t ShaderResourceIndex = c_NoDescriptor;
             std::uint32_t UnorderedAccessIndex = c_NoDescriptor;
+            // An OpenXR runtime's images may be simultaneous-access, whose layout is always COMMON
+            bool SimultaneousAccess = false;
         };
     }
 }

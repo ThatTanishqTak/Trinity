@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Trinity/Core/Export.hpp"
+#include "Trinity/RHI/Types.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -71,7 +72,7 @@ namespace Trinity
         bool OrientationTracking = false;
         bool PositionTracking = false;
         // Chosen once the session exists: the headset images' format and how the runtime blends them
-        std::string Format;
+        RHI::Format Format = RHI::Format::Unknown;
         std::string BlendMode;
 
         [[nodiscard]] bool operator==(const XRInfo&) const = default;

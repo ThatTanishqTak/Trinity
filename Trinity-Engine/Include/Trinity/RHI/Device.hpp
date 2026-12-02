@@ -55,6 +55,20 @@ namespace Trinity
             std::uint64_t VideoMemoryBytes = 0;
         };
 
+        // What the device holds now, for checks that what was made and destroyed again left nothing behind
+        struct DeviceCounts
+        {
+            std::size_t Buffers = 0;
+            std::size_t Textures = 0;
+            std::size_t Pipelines = 0;
+            std::size_t Samplers = 0;
+            std::size_t QueryPools = 0;
+            // Views and bindless indices in use. A destroyed object's are freed once the GPU is done with it
+            std::size_t Descriptors = 0;
+
+            [[nodiscard]] bool operator==(const DeviceCounts&) const = default;
+        };
+
         // Without FromDriver the driver reports no budget or use, and only the size is known
         struct MemoryHeapBudget
         {
@@ -76,6 +90,7 @@ namespace Trinity
             [[nodiscard]] virtual const DeviceInfo& GetInfo() const = 0;
             // Fetched from the driver once a frame. Null reports none
             [[nodiscard]] virtual std::vector<MemoryHeapBudget> GetMemoryBudget() const = 0;
+            [[nodiscard]] virtual DeviceCounts GetCounts() const = 0;
 
             [[nodiscard]] virtual BufferHandle CreateBuffer(const BufferDescription& description) = 0;
             virtual void DestroyBuffer(BufferHandle buffer) = 0;

@@ -4,8 +4,12 @@
 #include "Trinity/XR/OpenXR/OpenXRLoader.hpp"
 #include "Trinity/XR/XRSystem.hpp"
 
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace Trinity
 {
@@ -24,20 +28,44 @@ namespace Trinity
 
         [[nodiscard]] Expected<void, std::string> RequireDevice(RHI::DeviceSpecification& specification) override;
         [[nodiscard]] Expected<void, std::string> CreateSession(RHI::Device& device) override;
+        void DestroySession() override;
         [[nodiscard]] bool Update() override;
+        [[nodiscard]] XRFrame BeginFrame() override;
+        void EndFrame(bool drawn) override;
 
     private:
+        // One swapchain, and the image it lent for this frame. Acquired and not waited keeps it lent
+        struct Eye
+        {
+            XrSwapchain Swapchain = XR_NULL_HANDLE;
+            std::vector<RHI::TextureHandle> Images;
+            std::uint32_t Width = 0;
+            std::uint32_t Height = 0;
+            std::uint32_t Index = 0;
+            bool Acquired = false;
+            bool Waited = false;
+        };
+
         [[nodiscard]] Expected<void, std::string> Start(const XRSystemSpecification& specification);
         [[nodiscard]] Expected<void, std::string> ReadSystem();
+        [[nodiscard]] Expected<void, std::string> CreateEyes(RHI::Device& device);
         void OnSessionStateChanged(XrSessionState state);
-        void RunEmptyFrame();
-        void DestroySession();
+        [[nodiscard]] bool LocateViews();
+        [[nodiscard]] bool AcquireImage(Eye& eye);
+        // Logs the first failure only, as a failing call most often fails every frame
+        void ReportFrameFailure(std::string_view call, XrResult result);
 
         OpenXRLoader m_Loader;
         Scope<OpenXRGraphics> m_Graphics;
+        RHI::Device* m_Device = nullptr;
         XrInstance m_Instance = XR_NULL_HANDLE;
         XrSystemId m_System = XR_NULL_SYSTEM_ID;
         XrSession m_Session = XR_NULL_HANDLE;
+        // Local space, which the poses of the projection layer are in until the rig chooses another
+        XrSpace m_Space = XR_NULL_HANDLE;
+        std::array<Eye, 2> m_Eyes{};
+        std::array<XrView, 2> m_Views{};
+        XrTime m_DisplayTime = 0;
         XrEnvironmentBlendMode m_BlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
         bool m_Running = false;
         bool m_Exiting = false;

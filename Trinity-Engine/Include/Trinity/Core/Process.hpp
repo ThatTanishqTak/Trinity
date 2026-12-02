@@ -58,6 +58,8 @@ namespace Trinity
         [[nodiscard]] TRINITY_API std::filesystem::path GetExecutableDirectory();
         [[nodiscard]] TRINITY_API std::filesystem::path GetExecutablePath();
         [[nodiscard]] TRINITY_API std::uint32_t GetCurrentID();
+        // This process's open handles on Windows and file descriptors elsewhere. 0 when it cannot tell
+        [[nodiscard]] TRINITY_API std::uint32_t GetOpenHandleCount();
         // Native debuggers only. ManagedScripts::IsDebuggerAttached tells of a managed one
         [[nodiscard]] TRINITY_API bool IsDebuggerAttached();
         // Modal. Does nothing where the platform has no windows, so log the message too

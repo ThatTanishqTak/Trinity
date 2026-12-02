@@ -304,6 +304,7 @@ namespace Trinity
             l_Texture.Height = height;
             l_Texture.MipLevels = 1;
             l_Texture.ArrayLayers = 1;
+            l_Texture.SimultaneousAccess = (GetResourceDescription(resource).Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS) != 0;
             CreateViews(device, renderTargetViews, depthStencilViews, l_Texture);
 
             return l_Texture;

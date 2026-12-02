@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -76,6 +77,16 @@ namespace Trinity
         std::vector<std::byte> Pixels;
     };
 
+    // One eye's image in the headset for one frame, in the state it comes in, and left a render target
+    struct HeadsetEye
+    {
+        RHI::TextureHandle Texture;
+        std::uint32_t Width = 0;
+        std::uint32_t Height = 0;
+        RHI::Format Format = RHI::Format::Unknown;
+        RHI::ResourceState State = RHI::ResourceState::RenderTarget;
+    };
+
     // Each frame is one frame graph that draws every view in turn, the main view first
     class TRINITY_API Renderer
     {
@@ -83,6 +94,7 @@ namespace Trinity
         // Where layers draw, and what the window shows
         static constexpr ViewID c_MainView = 0;
         static constexpr RHI::Format c_OverlayStencilFormat = RHI::Format::D32FloatS8;
+        static constexpr std::uint32_t c_HeadsetEyes = 2;
 
         Renderer(RHI::Device& device, Window& window, std::string_view title);
         ~Renderer();
@@ -112,6 +124,14 @@ namespace Trinity
         // Copied after everything drawn over the view, and handed back c_FramesInFlight frames later
         void RequestCapture(ViewID view = c_MainView);
         [[nodiscard]] std::optional<ViewCapture> TakeCapture(ViewID view = c_MainView);
+
+        // For the next frame only: each eye cleared, then drawn by every layer's OnRenderHeadset
+        void SetHeadsetEyes(std::span<const HeadsetEye> eyes);
+        // Whether the last frame drew the eyes it was given. A window of no size draws nothing
+        [[nodiscard]] bool DrewHeadset() const { return m_HeadsetDrawn; }
+        // The next eyes drawn, copied as their format stores them and handed back as captures are
+        void RequestHeadsetCapture() { m_HeadsetCaptureWanted = true; }
+        [[nodiscard]] std::optional<ViewCapture> TakeHeadsetCapture(std::uint32_t eye);
         void SetTitle(std::string_view title);
         void SetSceneCopy(bool enabled) { m_SceneCopy = enabled; }
         void SetSceneSize(std::uint32_t width, std::uint32_t height, ViewID view = c_MainView);
@@ -227,6 +247,9 @@ namespace Trinity
         void ReadCapture(View& view);
         void AddOutputPass(FrameGraphTexture display, RHI::TextureHandle output, LayerStack& layers);
         void AddAddedOutputPasses();
+        void AddHeadsetPasses(LayerStack& layers);
+        void AddHeadsetCapturePass(std::uint32_t eye, FrameGraphTexture target, const RHI::TextureDescription& description);
+        void ReadHeadsetCaptures();
         void DestroyOutput(Output& output);
         [[nodiscard]] RHI::TextureHandle CreateOutputTarget(std::uint32_t width, std::uint32_t height, std::string_view debugName);
         void ReportFrameRate();
@@ -256,6 +279,19 @@ namespace Trinity
 
         std::vector<Output> m_Outputs;
         std::uint32_t m_NextOutputId = 1;
+
+        // An eye capture's readback for each frame in flight, with the size and format it was copied at
+        struct HeadsetCapture
+        {
+            std::array<RHI::BufferHandle, RHI::c_FramesInFlight> Readbacks{};
+            std::array<std::optional<RHI::TextureDescription>, RHI::c_FramesInFlight> Copied{};
+            std::optional<ViewCapture> Captured;
+        };
+
+        std::vector<HeadsetEye> m_HeadsetEyes;
+        std::array<HeadsetCapture, c_HeadsetEyes> m_HeadsetCaptures{};
+        bool m_HeadsetDrawn = false;
+        bool m_HeadsetCaptureWanted = false;
 
         // The main view first. A view never moves in memory, since the graph's passes point at it
         std::vector<Scope<View>> m_Views;

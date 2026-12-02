@@ -6,6 +6,7 @@
 #include "Trinity/XR/OpenXR/OpenXRUtilities.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -293,6 +294,10 @@ namespace Trinity
             return Unexpected{ l_Binding.GetError() };
         }
 
+        m_Device = &device;
+        m_Info.Format = RHI::Format::Unknown;
+        m_Running = false;
+
         const OpenXRFunctions& l_XR = m_Loader.GetFunctions();
         XrSessionCreateInfo l_Create = OpenXR::MakeInfo<XrSessionCreateInfo>(XR_TYPE_SESSION_CREATE_INFO);
         l_Create.next = *l_Binding;
@@ -319,23 +324,83 @@ namespace Trinity
         // The engine's order, not the runtime's, as only some formats suit what the renderer writes
         for (const RHI::Format it_Format : c_ImageFormats)
         {
-            if (device.IsFormatSupported(it_Format, RHI::TextureUsage::RenderTarget) && std::ranges::find(l_Formats, m_Graphics->ToNativeFormat(it_Format)) != l_Formats.end())
+            if (device.IsFormatSupported(it_Format, RHI::TextureUsage::RenderTarget | RHI::TextureUsage::CopySource) && std::ranges::find(l_Formats, m_Graphics->ToNativeFormat(it_Format)) != l_Formats.end())
             {
-                m_Info.Format = RHI::ToString(it_Format);
+                m_Info.Format = it_Format;
 
                 break;
             }
         }
 
-        if (m_Info.Format.empty())
+        if (m_Info.Format == RHI::Format::Unknown)
         {
             return Unexpected{ std::format("the OpenXR runtime offers no image format the engine draws to: {}", l_Offered) };
         }
 
         m_Info.BlendMode = GetBlendModeName(m_BlendMode);
-        TR_CORE_INFO("XR: image formats {}, using {}", l_Offered, m_Info.Format);
+        TR_CORE_INFO("XR: image formats {}, using {}", l_Offered, RHI::ToString(m_Info.Format));
         TR_CORE_INFO("XR: blend mode {}", m_Info.BlendMode);
+        if (const Expected<void, std::string> l_Eyes = CreateEyes(device); !l_Eyes)
+        {
+            return l_Eyes;
+        }
+
         SetSessionState(XRSessionState::Idle);
+
+        return {};
+    }
+
+    // Local space, then a swapchain per eye at the size the runtime recommends, each image a texture
+    Expected<void, std::string> OpenXRSystem::CreateEyes(RHI::Device& device)
+    {
+        const OpenXRFunctions& l_XR = m_Loader.GetFunctions();
+        XrReferenceSpaceCreateInfo l_Space = OpenXR::MakeInfo<XrReferenceSpaceCreateInfo>(XR_TYPE_REFERENCE_SPACE_CREATE_INFO);
+        l_Space.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+        l_Space.poseInReferenceSpace.orientation.w = 1.0f;
+        if (const XrResult l_Result = l_XR.CreateReferenceSpace(m_Session, &l_Space, &m_Space); XR_FAILED(l_Result))
+        {
+            m_Space = XR_NULL_HANDLE;
+
+            return Unexpected{ std::format("xrCreateReferenceSpace failed ({})", OpenXR::ToString(l_Result)) };
+        }
+
+        if (m_Info.Views.size() != m_Eyes.size())
+        {
+            return Unexpected{ std::format("{} has {} views, not one per eye", m_Info.System, m_Info.Views.size()) };
+        }
+
+        for (std::size_t it_Eye = 0; it_Eye < m_Eyes.size(); ++it_Eye)
+        {
+            Eye& l_Eye = m_Eyes[it_Eye];
+            l_Eye.Width = m_Info.Views[it_Eye].Width;
+            l_Eye.Height = m_Info.Views[it_Eye].Height;
+
+            XrSwapchainCreateInfo l_Create = OpenXR::MakeInfo<XrSwapchainCreateInfo>(XR_TYPE_SWAPCHAIN_CREATE_INFO);
+            l_Create.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT;
+            l_Create.format = m_Graphics->ToNativeFormat(m_Info.Format);
+            l_Create.sampleCount = 1;
+            l_Create.width = l_Eye.Width;
+            l_Create.height = l_Eye.Height;
+            l_Create.faceCount = 1;
+            l_Create.arraySize = 1;
+            l_Create.mipCount = 1;
+            if (const XrResult l_Result = l_XR.CreateSwapchain(m_Session, &l_Create, &l_Eye.Swapchain); XR_FAILED(l_Result))
+            {
+                l_Eye.Swapchain = XR_NULL_HANDLE;
+
+                return Unexpected{ std::format("xrCreateSwapchain failed ({})", OpenXR::ToString(l_Result)) };
+            }
+
+            Expected<std::vector<RHI::TextureHandle>, std::string> l_Images = m_Graphics->WrapImages(device, l_Eye.Swapchain, m_Info.Format, l_Eye.Width, l_Eye.Height);
+            if (!l_Images)
+            {
+                return Unexpected{ l_Images.GetError() };
+            }
+
+            l_Eye.Images = std::move(*l_Images);
+        }
+
+        TR_CORE_INFO("XR: a swapchain of {} {}x{} image(s) for each eye", m_Eyes[0].Images.size(), m_Eyes[0].Width, m_Eyes[0].Height);
 
         return {};
     }
@@ -401,11 +466,6 @@ namespace Trinity
             TR_CORE_WARN("XR: the session is still Idle after {} s, as the runtime has not readied it", c_IdleWarning.count());
         }
 
-        if (m_Running)
-        {
-            RunEmptyFrame();
-        }
-
         return !m_Exiting;
     }
 
@@ -446,41 +506,203 @@ namespace Trinity
         }
     }
 
-    // Begun and ended at once with no layers, which keeps the session running until frames have images
-    void OpenXRSystem::RunEmptyFrame()
+    // Waited for and begun while the session runs. A frame not shown still ends, with nothing in it
+    XRFrame OpenXRSystem::BeginFrame()
     {
+        XRFrame l_Frame;
+        if (!m_Running)
+        {
+            return l_Frame;
+        }
+
         const OpenXRFunctions& l_XR = m_Loader.GetFunctions();
         XrFrameWaitInfo l_Wait = OpenXR::MakeInfo<XrFrameWaitInfo>(XR_TYPE_FRAME_WAIT_INFO);
-        XrFrameState l_Frame = OpenXR::MakeInfo<XrFrameState>(XR_TYPE_FRAME_STATE);
-        XrResult l_Result = l_XR.WaitFrame(m_Session, &l_Wait, &l_Frame);
-        if (XR_SUCCEEDED(l_Result))
+        XrFrameState l_State = OpenXR::MakeInfo<XrFrameState>(XR_TYPE_FRAME_STATE);
+        if (const XrResult l_Result = l_XR.WaitFrame(m_Session, &l_Wait, &l_State); XR_FAILED(l_Result))
         {
-            ReportDisplayPeriod(l_Frame.predictedDisplayPeriod);
-            XrFrameBeginInfo l_Begin = OpenXR::MakeInfo<XrFrameBeginInfo>(XR_TYPE_FRAME_BEGIN_INFO);
-            l_Result = l_XR.BeginFrame(m_Session, &l_Begin);
+            ReportFrameFailure("xrWaitFrame", l_Result);
+
+            return l_Frame;
         }
+
+        ReportDisplayPeriod(l_State.predictedDisplayPeriod);
+        m_DisplayTime = l_State.predictedDisplayTime;
 
         // XR_FRAME_DISCARDED says the frame before was dropped, but this one has begun all the same
-        if (XR_SUCCEEDED(l_Result))
+        XrFrameBeginInfo l_Begin = OpenXR::MakeInfo<XrFrameBeginInfo>(XR_TYPE_FRAME_BEGIN_INFO);
+        if (const XrResult l_Result = l_XR.BeginFrame(m_Session, &l_Begin); XR_FAILED(l_Result))
         {
-            XrFrameEndInfo l_End = OpenXR::MakeInfo<XrFrameEndInfo>(XR_TYPE_FRAME_END_INFO);
-            l_End.displayTime = l_Frame.predictedDisplayTime;
-            l_End.environmentBlendMode = m_BlendMode;
-            l_Result = l_XR.EndFrame(m_Session, &l_End);
+            ReportFrameFailure("xrBeginFrame", l_Result);
+
+            return l_Frame;
         }
 
-        if (XR_FAILED(l_Result) && !m_FrameFailed)
+        l_Frame.Begun = true;
+        if (l_State.shouldRender != XR_TRUE || !LocateViews())
         {
-            m_FrameFailed = true;
-            TR_CORE_ERROR("XR: a frame failed ({}). Later failures are not logged", OpenXR::ToString(l_Result));
+            return l_Frame;
+        }
+
+        for (std::size_t it_Eye = 0; it_Eye < m_Eyes.size(); ++it_Eye)
+        {
+            Eye& l_Eye = m_Eyes[it_Eye];
+            if (!AcquireImage(l_Eye))
+            {
+                return l_Frame;
+            }
+
+            l_Frame.Eyes[it_Eye] = { l_Eye.Images[l_Eye.Index], l_Eye.Width, l_Eye.Height, m_Info.Format, RHI::ResourceState::RenderTarget };
+        }
+
+        l_Frame.Draw = true;
+
+        return l_Frame;
+    }
+
+    // At the time the frame is shown, in local space. Without a valid orientation nothing is drawn
+    bool OpenXRSystem::LocateViews()
+    {
+        XrViewLocateInfo l_Locate = OpenXR::MakeInfo<XrViewLocateInfo>(XR_TYPE_VIEW_LOCATE_INFO);
+        l_Locate.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+        l_Locate.displayTime = m_DisplayTime;
+        l_Locate.space = m_Space;
+
+        XrViewState l_State = OpenXR::MakeInfo<XrViewState>(XR_TYPE_VIEW_STATE);
+        m_Views.fill(OpenXR::MakeInfo<XrView>(XR_TYPE_VIEW));
+        std::uint32_t l_Count = 0;
+        const XrResult l_Result = m_Loader.GetFunctions().LocateViews(m_Session, &l_Locate, &l_State, static_cast<std::uint32_t>(m_Views.size()), &l_Count, m_Views.data());
+        if (XR_FAILED(l_Result))
+        {
+            ReportFrameFailure("xrLocateViews", l_Result);
+
+            return false;
+        }
+
+        return l_Count == m_Views.size() && (l_State.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) != 0;
+    }
+
+    // An image whose wait failed stays acquired, and is waited for again next frame
+    bool OpenXRSystem::AcquireImage(Eye& eye)
+    {
+        const OpenXRFunctions& l_XR = m_Loader.GetFunctions();
+        if (!eye.Acquired)
+        {
+            const XrSwapchainImageAcquireInfo l_Acquire = OpenXR::MakeInfo<XrSwapchainImageAcquireInfo>(XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO);
+            if (const XrResult l_Result = l_XR.AcquireSwapchainImage(eye.Swapchain, &l_Acquire, &eye.Index); XR_FAILED(l_Result))
+            {
+                ReportFrameFailure("xrAcquireSwapchainImage", l_Result);
+
+                return false;
+            }
+
+            eye.Acquired = true;
+        }
+
+        XrSwapchainImageWaitInfo l_Wait = OpenXR::MakeInfo<XrSwapchainImageWaitInfo>(XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO);
+        l_Wait.timeout = XR_INFINITE_DURATION;
+        if (const XrResult l_Result = l_XR.WaitSwapchainImage(eye.Swapchain, &l_Wait); l_Result != XR_SUCCESS)
+        {
+            ReportFrameFailure("xrWaitSwapchainImage", l_Result);
+
+            return false;
+        }
+
+        eye.Waited = true;
+
+        return eye.Index < eye.Images.size();
+    }
+
+    // The images go back after the work drawing them is submitted, which the runtime waits for
+    void OpenXRSystem::EndFrame(bool drawn)
+    {
+        const OpenXRFunctions& l_XR = m_Loader.GetFunctions();
+        for (Eye& it_Eye : m_Eyes)
+        {
+            if (!it_Eye.Waited)
+            {
+                continue;
+            }
+
+            const XrSwapchainImageReleaseInfo l_Release = OpenXR::MakeInfo<XrSwapchainImageReleaseInfo>(XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO);
+            if (const XrResult l_Result = l_XR.ReleaseSwapchainImage(it_Eye.Swapchain, &l_Release); XR_FAILED(l_Result))
+            {
+                ReportFrameFailure("xrReleaseSwapchainImage", l_Result);
+            }
+
+            it_Eye.Acquired = false;
+            it_Eye.Waited = false;
+        }
+
+        // The poses as located, in the runtime's space, which the runtime reprojects from
+        std::array<XrCompositionLayerProjectionView, 2> l_Views{};
+        for (std::size_t it_Eye = 0; it_Eye < l_Views.size(); ++it_Eye)
+        {
+            l_Views[it_Eye] = OpenXR::MakeInfo<XrCompositionLayerProjectionView>(XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW);
+            l_Views[it_Eye].pose = m_Views[it_Eye].pose;
+            l_Views[it_Eye].fov = m_Views[it_Eye].fov;
+            l_Views[it_Eye].subImage.swapchain = m_Eyes[it_Eye].Swapchain;
+            l_Views[it_Eye].subImage.imageRect.extent = { static_cast<std::int32_t>(m_Eyes[it_Eye].Width), static_cast<std::int32_t>(m_Eyes[it_Eye].Height) };
+        }
+
+        XrCompositionLayerProjection l_Projection = OpenXR::MakeInfo<XrCompositionLayerProjection>(XR_TYPE_COMPOSITION_LAYER_PROJECTION);
+        l_Projection.space = m_Space;
+        l_Projection.viewCount = static_cast<std::uint32_t>(l_Views.size());
+        l_Projection.views = l_Views.data();
+        const XrCompositionLayerBaseHeader* l_Layer = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&l_Projection);
+
+        XrFrameEndInfo l_End = OpenXR::MakeInfo<XrFrameEndInfo>(XR_TYPE_FRAME_END_INFO);
+        l_End.displayTime = m_DisplayTime;
+        l_End.environmentBlendMode = m_BlendMode;
+        l_End.layerCount = drawn ? 1 : 0;
+        l_End.layers = drawn ? &l_Layer : nullptr;
+        if (const XrResult l_Result = l_XR.EndFrame(m_Session, &l_End); XR_FAILED(l_Result))
+        {
+            ReportFrameFailure("xrEndFrame", l_Result);
         }
     }
 
+    void OpenXRSystem::ReportFrameFailure(std::string_view call, XrResult result)
+    {
+        if (!m_FrameFailed)
+        {
+            m_FrameFailed = true;
+            TR_CORE_ERROR("XR: {} failed ({}). Later frame failures are not logged", call, OpenXR::ToString(result));
+        }
+    }
+
+    // The textures' views go at once, so the GPU must be done with the images first
     void OpenXRSystem::DestroySession()
     {
+        const OpenXRFunctions& l_XR = m_Loader.GetFunctions();
+        if (m_Device != nullptr && std::ranges::any_of(m_Eyes, [](const Eye& eye) { return !eye.Images.empty(); }))
+        {
+            m_Device->WaitIdle();
+        }
+
+        for (Eye& it_Eye : m_Eyes)
+        {
+            if (m_Graphics && m_Device != nullptr)
+            {
+                m_Graphics->UnwrapImages(*m_Device, it_Eye.Images);
+            }
+
+            if (it_Eye.Swapchain != XR_NULL_HANDLE)
+            {
+                l_XR.DestroySwapchain(it_Eye.Swapchain);
+            }
+
+            it_Eye = Eye{};
+        }
+
+        if (m_Space != XR_NULL_HANDLE)
+        {
+            l_XR.DestroySpace(m_Space);
+            m_Space = XR_NULL_HANDLE;
+        }
+
         if (m_Session != XR_NULL_HANDLE)
         {
-            m_Loader.GetFunctions().DestroySession(m_Session);
+            l_XR.DestroySession(m_Session);
             m_Session = XR_NULL_HANDLE;
         }
 

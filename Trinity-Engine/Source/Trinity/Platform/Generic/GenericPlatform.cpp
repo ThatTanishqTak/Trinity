@@ -395,6 +395,24 @@ namespace Trinity
             return static_cast<std::uint32_t>(::getpid());
         }
 
+        // Each entry of the folder is an open descriptor, less the one reading the folder
+        std::uint32_t GetOpenHandleCount()
+        {
+#if defined(TR_PLATFORM_MACOS)
+            const std::filesystem::path l_Folder = "/dev/fd";
+#else
+            const std::filesystem::path l_Folder = "/proc/self/fd";
+#endif
+            std::error_code l_Error;
+            std::uint32_t l_Count = 0;
+            for (std::filesystem::directory_iterator it_Entry(l_Folder, l_Error); !l_Error && it_Entry != std::filesystem::directory_iterator(); it_Entry.increment(l_Error))
+            {
+                ++l_Count;
+            }
+
+            return l_Error || l_Count == 0 ? 0 : l_Count - 1;
+        }
+
         // /proc makes the status file as it is read, so it is read whole. TracerPid is 0 for none
         bool IsDebuggerAttached()
         {

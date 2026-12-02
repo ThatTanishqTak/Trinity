@@ -599,6 +599,32 @@ div, img { position: absolute; display: block; }
         return l_Bounds;
     }
 
+    // The left eye gets a red triangle pointing up on its left, the right eye a cyan one pointing down
+    // on its right, in clip space with Y up. Each probe, a centroid, is inside with Y up or down
+    struct HeadsetMarker
+    {
+        std::array<glm::vec4, 3> Positions{};
+        glm::vec4 Color{};
+        glm::vec2 Probe{};
+        std::array<std::uint8_t, 3> Expected{};
+    };
+
+    constexpr std::array<HeadsetMarker, Trinity::Renderer::c_HeadsetEyes> c_HeadsetMarkers
+    { {
+        { { glm::vec4(-0.75f, -0.5f, 0.5f, 1.0f), glm::vec4(-0.25f, -0.5f, 0.5f, 1.0f), glm::vec4(-0.5f, 0.5f, 0.5f, 1.0f) }, glm::vec4(1.0f, 0.0f, 0.0f, 1.0f), glm::vec2(-0.5f, -1.0f / 6.0f), { 255, 0, 0 } },
+        { { glm::vec4(0.25f, 0.5f, 0.5f, 1.0f), glm::vec4(0.75f, 0.5f, 0.5f, 1.0f), glm::vec4(0.5f, -0.5f, 0.5f, 1.0f) }, glm::vec4(0.0f, 1.0f, 1.0f, 1.0f), glm::vec2(0.5f, 1.0f / 6.0f), { 0, 255, 255 } }
+    } };
+
+    // The checks wait this long for a focused session, a capture, or a session made again
+    constexpr float c_XRTimeoutSeconds = 30.0f;
+    // And start no sooner, once start-up's one-off work, such as the first file scans, is done
+    constexpr float c_XRStartSeconds = 3.0f;
+    // The allocators' own records grow over the first few, so the counts are taken after them
+    constexpr std::uint32_t c_XRWarmUpRestarts = 5;
+    constexpr std::uint32_t c_XRRestartCount = 10;
+    // Frames a session stays focused before it is counted or ended, so its releases are through
+    constexpr std::uint64_t c_XRSettleFrames = Trinity::RHI::c_FramesInFlight + 4;
+
     // What XR found as the Sandbox started, once --xr asks for it
     void ReportXR()
     {
@@ -634,7 +660,7 @@ div, img { position: absolute; display: block; }
         }
 
         TR_INFO("XR report: blend {}, orientation {}, position {}", l_Modes, l_XR.OrientationTracking ? "tracked" : "not tracked", l_XR.PositionTracking ? "tracked" : "not tracked");
-        TR_INFO("XR report: session images {}, blend mode {}", l_XR.Format, l_XR.BlendMode);
+        TR_INFO("XR report: session images {}, blend mode {}", Trinity::RHI::ToString(l_XR.Format), l_XR.BlendMode);
     }
 }
 
@@ -655,6 +681,7 @@ void SandboxLayer::OnAttach()
     }
 
     CreateTestAssets();
+    CreateHeadsetMarkers();
 
     Trinity::Memory::LogUsage();
 }
@@ -663,6 +690,7 @@ void SandboxLayer::OnDetach()
 {
     EndGameUI();
     DestroyTestAssets();
+    Trinity::Application::Get().GetDevice().DestroyPipeline(m_MarkerPipeline);
 }
 
 void SandboxLayer::OnUpdate(Trinity::Timestep timestep)
@@ -684,10 +712,13 @@ void SandboxLayer::OnUpdate(Trinity::Timestep timestep)
 
     CheckRendererGraph();
     CheckGpuTimes();
-    UpdateMeshes();
-    UpdateSprites();
-    UpdateGameUI();
-    UpdateResizes();
+    if (!UpdateXR(timestep))
+    {
+        UpdateMeshes();
+        UpdateSprites();
+        UpdateGameUI();
+        UpdateResizes();
+    }
 
     m_ClearHue = std::fmod(m_ClearHue + timestep.GetSeconds() / c_ClearCycleSeconds, 1.0f);
     Trinity::Application::Get().GetRenderer().SetClearColor(HueToColor(m_ClearHue));
@@ -788,6 +819,19 @@ void SandboxLayer::OnBuildFrameGraph(Trinity::FrameGraph& graph, Trinity::FrameG
     {
         AddSpriteReadback(graph);
     }
+}
+
+void SandboxLayer::OnRenderHeadset(Trinity::RHI::CommandList& commands, std::uint32_t eye, [[maybe_unused]] std::uint32_t width, [[maybe_unused]] std::uint32_t height)
+{
+    if (!m_MarkerPipeline || eye >= c_HeadsetMarkers.size())
+    {
+        return;
+    }
+
+    const RasterPushData l_Push{ c_HeadsetMarkers[eye].Positions, c_HeadsetMarkers[eye].Color };
+    commands.SetPipeline(m_MarkerPipeline);
+    commands.PushConstants(std::as_bytes(std::span(&l_Push, 1)));
+    commands.Draw(3, 1, 0, 0);
 }
 
 bool SandboxLayer::OnKeyPressed(Trinity::KeyPressedEvent& event)
@@ -3368,4 +3412,263 @@ void SandboxLayer::DestroyTestAssets()
     m_SpriteReadbackScene.reset();
     m_SpriteRegistry.reset();
     m_SpritePhase = SpritePhase::Idle;
+}
+
+// RasterTest's pipeline for the headset images' format, when XR found a headset
+void SandboxLayer::CreateHeadsetMarkers()
+{
+    const Trinity::XRInfo& l_XR = Trinity::Application::Get().GetXRInfo();
+    if (!l_XR.Available || l_XR.Format == Trinity::RHI::Format::Unknown)
+    {
+        return;
+    }
+
+    m_XRPhase = XRPhase::Waiting;
+    Trinity::RHI::Device& l_Device = Trinity::Application::Get().GetDevice();
+    const std::string_view l_Extension = l_Device.GetInfo().API == Trinity::GraphicsAPI::D3D12 ? "dxil" : "spv";
+    const Trinity::Expected<Trinity::FileBuffer, Trinity::FileError> l_VertexShader = Trinity::FileSystem::ReadFile(std::format("/engine/shaders/RasterTest.VertexMain.{}", l_Extension));
+    const Trinity::Expected<Trinity::FileBuffer, Trinity::FileError> l_PixelShader = Trinity::FileSystem::ReadFile(std::format("/engine/shaders/RasterTest.PixelMain.{}", l_Extension));
+    if (!l_VertexShader || !l_PixelShader)
+    {
+        TR_ERROR("XR eyes: the RasterTest {} shaders could not be read from /engine/shaders", l_Extension);
+
+        return;
+    }
+
+    const std::array<Trinity::RHI::Format, 1> l_ColorFormats{ l_XR.Format };
+    Trinity::RHI::GraphicsPipelineDescription l_Description;
+    l_Description.VertexShader = { *l_VertexShader, "VertexMain" };
+    l_Description.PixelShader = { *l_PixelShader, "PixelMain" };
+    l_Description.ColorFormats = l_ColorFormats;
+    l_Description.Cull = Trinity::RHI::CullMode::None;
+    l_Description.DebugName = "Sandbox headset marker";
+    m_MarkerPipeline = l_Device.CreateGraphicsPipeline(l_Description);
+    if (!m_MarkerPipeline)
+    {
+        TR_ERROR("XR eyes: the marker pipeline could not be created for {}", Trinity::RHI::ToString(l_XR.Format));
+    }
+}
+
+// Once focused: the eyes read back, then the session made again and again. The other checks wait
+bool SandboxLayer::UpdateXR(Trinity::Timestep timestep)
+{
+    if (m_XRPhase == XRPhase::Off || m_XRPhase == XRPhase::Done)
+    {
+        return false;
+    }
+
+    Trinity::Application& l_Application = Trinity::Application::Get();
+    Trinity::Renderer& l_Renderer = l_Application.GetRenderer();
+    const bool l_Focused = l_Application.GetXRSessionState() == Trinity::XRSessionState::Focused;
+    const std::uint64_t l_Frames = l_Application.GetFrameCount() - m_XRPhaseFrame;
+    m_XRSeconds += timestep.GetSeconds();
+    const bool l_TimedOut = m_XRSeconds > c_XRTimeoutSeconds;
+    const auto a_Enter = [this, &l_Application](XRPhase phase)
+    {
+        m_XRPhase = phase;
+        m_XRPhaseFrame = l_Application.GetFrameCount();
+        m_XRSeconds = 0.0f;
+    };
+
+    switch (m_XRPhase)
+    {
+        case XRPhase::Waiting:
+        {
+            if (l_Focused && m_XRSeconds >= c_XRStartSeconds)
+            {
+                l_Renderer.RequestHeadsetCapture();
+                a_Enter(XRPhase::Capturing);
+            }
+            else if (l_TimedOut)
+            {
+                TR_ERROR("XR checks: the session was not focused after {:.0f} s, so they are left out", c_XRTimeoutSeconds);
+                EndXRChecks();
+            }
+
+            break;
+        }
+        case XRPhase::Capturing:
+        {
+            for (std::uint32_t it_Eye = 0; it_Eye < m_XRCaptures.size(); ++it_Eye)
+            {
+                if (!m_XRCaptures[it_Eye])
+                {
+                    m_XRCaptures[it_Eye] = l_Renderer.TakeHeadsetCapture(it_Eye);
+                }
+            }
+
+            if (std::ranges::all_of(m_XRCaptures, [](const std::optional<Trinity::ViewCapture>& capture) { return capture.has_value(); }))
+            {
+                CheckHeadsetCapture();
+                a_Enter(XRPhase::Settling);
+            }
+            else if (l_TimedOut)
+            {
+                TR_ERROR("XR eyes: no capture of the eyes came back after {:.0f} s", c_XRTimeoutSeconds);
+                EndXRChecks();
+            }
+
+            break;
+        }
+        case XRPhase::Settling:
+        {
+            if (l_Frames >= c_XRSettleFrames)
+            {
+                m_XRRestarts = 1;
+                static_cast<void>(l_Application.RestartXRSession());
+                a_Enter(XRPhase::Restarting);
+            }
+
+            break;
+        }
+        case XRPhase::Restarting:
+        {
+            if (l_Focused && l_Frames >= c_XRSettleFrames)
+            {
+                if (m_XRRestarts == c_XRWarmUpRestarts)
+                {
+                    m_XRCounts = TakeXRCounts();
+                }
+                else if (m_XRRestarts == c_XRWarmUpRestarts + c_XRRestartCount)
+                {
+                    CheckXRCounts();
+                    EndXRChecks();
+
+                    break;
+                }
+
+                ++m_XRRestarts;
+                static_cast<void>(l_Application.RestartXRSession());
+                a_Enter(XRPhase::Restarting);
+            }
+            else if (l_TimedOut)
+            {
+                TR_ERROR("XR cycles: the session was not focused again after restart {} of {}", m_XRRestarts, c_XRRestartCount);
+                EndXRChecks();
+            }
+
+            break;
+        }
+        default:
+        {
+            break;
+        }
+    }
+
+    return m_XRPhase != XRPhase::Done;
+}
+
+// Each eye holds its own marker and not the other's, then both are hashed in turn
+void SandboxLayer::CheckHeadsetCapture()
+{
+    const Trinity::XRInfo& l_XR = Trinity::Application::Get().GetXRInfo();
+    const bool l_Bgra = l_XR.Format == Trinity::RHI::Format::BGRA8Unorm || l_XR.Format == Trinity::RHI::Format::BGRA8Srgb;
+    const auto a_Read = [l_Bgra](const Trinity::ViewCapture& capture, glm::vec2 probe)
+    {
+        const std::uint32_t l_X = std::min(static_cast<std::uint32_t>((probe.x + 1.0f) * 0.5f * static_cast<float>(capture.Width)), capture.Width - 1);
+        const std::uint32_t l_Y = std::min(static_cast<std::uint32_t>((1.0f - probe.y) * 0.5f * static_cast<float>(capture.Height)), capture.Height - 1);
+        const std::size_t l_Offset = (static_cast<std::size_t>(l_Y) * capture.Width + l_X) * 4;
+        const std::array<std::uint8_t, 3> l_Texel{ std::to_integer<std::uint8_t>(capture.Pixels[l_Offset]), std::to_integer<std::uint8_t>(capture.Pixels[l_Offset + 1]), std::to_integer<std::uint8_t>(capture.Pixels[l_Offset + 2]) };
+
+        return l_Bgra ? std::array<std::uint8_t, 3>{ l_Texel[2], l_Texel[1], l_Texel[0] } : l_Texel;
+    };
+
+    std::string l_Failed;
+    ReadbackHash l_Hash("XR eyes");
+    for (std::uint32_t it_Eye = 0; it_Eye < m_XRCaptures.size(); ++it_Eye)
+    {
+        const Trinity::ViewCapture& l_Capture = *m_XRCaptures[it_Eye];
+        if (Trinity::RHI::GetFormatSize(l_XR.Format) != 4 || l_Capture.Pixels.size() < std::size_t{ l_Capture.Width } * l_Capture.Height * 4)
+        {
+            l_Failed += std::format("{}eye {} came back as {} bytes", l_Failed.empty() ? "" : "; ", it_Eye, l_Capture.Pixels.size());
+
+            continue;
+        }
+
+        for (std::uint32_t it_Marker = 0; it_Marker < c_HeadsetMarkers.size(); ++it_Marker)
+        {
+            const std::array<std::uint8_t, 3> l_Expected = it_Marker == it_Eye ? c_HeadsetMarkers[it_Marker].Expected : std::array<std::uint8_t, 3>{ 0, 0, 0 };
+            const std::array<std::uint8_t, 3> l_Texel = a_Read(l_Capture, c_HeadsetMarkers[it_Marker].Probe);
+            if (l_Texel != l_Expected)
+            {
+                l_Failed += std::format("{}eye {} has {},{},{} where marker {} {}", l_Failed.empty() ? "" : "; ", it_Eye, l_Texel[0], l_Texel[1], l_Texel[2], it_Marker, it_Marker == it_Eye ? "belongs" : "does not");
+            }
+        }
+
+        l_Hash.Add(l_Capture.Pixels);
+    }
+
+    const Trinity::ViewCapture& l_First = *m_XRCaptures.front();
+    const std::string_view l_API = Trinity::ToString(Trinity::Application::Get().GetDevice().GetInfo().API);
+    if (l_Failed.empty())
+    {
+        TR_INFO("XR eyes: {} drew {}x{} {} images, each with its own marker only, hash 0x{:016x}", l_API, l_First.Width, l_First.Height, Trinity::RHI::ToString(l_XR.Format), l_Hash.Get());
+    }
+    else
+    {
+        TR_ERROR("XR eyes: {}", l_Failed);
+    }
+
+    m_XRCaptures = {};
+}
+
+SandboxLayer::XRCounts SandboxLayer::TakeXRCounts() const
+{
+    XRCounts l_Counts{ Trinity::Application::Get().GetDevice().GetCounts(), Trinity::Process::GetOpenHandleCount(), {} };
+    for (std::size_t it_Tag = 0; it_Tag < l_Counts.Tags.size(); ++it_Tag)
+    {
+        l_Counts.Tags[it_Tag] = Trinity::Memory::GetStats(static_cast<Trinity::MemoryTag>(it_Tag));
+    }
+
+    return l_Counts;
+}
+
+// Every count as it was after the warm-up restarts, or each one that is not
+void SandboxLayer::CheckXRCounts()
+{
+    const XRCounts l_After = TakeXRCounts();
+    const Trinity::RHI::DeviceCounts& l_Device = l_After.Device;
+    const std::uint32_t l_Handles = l_After.Handles;
+    const Trinity::RHI::DeviceCounts& l_Before = m_XRCounts.Device;
+
+    std::string l_Changed;
+    const auto a_Compare = [&l_Changed](std::string_view name, std::uint64_t before, std::uint64_t after)
+    {
+        if (before != after)
+        {
+            l_Changed += std::format("{}{} {} -> {}", l_Changed.empty() ? "" : ", ", name, before, after);
+        }
+    };
+
+    a_Compare("buffers", l_Before.Buffers, l_Device.Buffers);
+    a_Compare("textures", l_Before.Textures, l_Device.Textures);
+    a_Compare("pipelines", l_Before.Pipelines, l_Device.Pipelines);
+    a_Compare("samplers", l_Before.Samplers, l_Device.Samplers);
+    a_Compare("query pools", l_Before.QueryPools, l_Device.QueryPools);
+    a_Compare("descriptors", l_Before.Descriptors, l_Device.Descriptors);
+    a_Compare("handles", m_XRCounts.Handles, l_Handles);
+    for (std::size_t it_Tag = 0; it_Tag < m_XRCounts.Tags.size(); ++it_Tag)
+    {
+        const Trinity::MemoryTag l_Tag = static_cast<Trinity::MemoryTag>(it_Tag);
+        const Trinity::MemoryTagStats& l_Stats = l_After.Tags[it_Tag];
+        a_Compare(std::format("{} bytes", Trinity::ToString(l_Tag)), m_XRCounts.Tags[it_Tag].CurrentBytes, l_Stats.CurrentBytes);
+        a_Compare(std::format("{} allocations", Trinity::ToString(l_Tag)), m_XRCounts.Tags[it_Tag].LiveAllocations, l_Stats.LiveAllocations);
+    }
+
+    if (l_Changed.empty())
+    {
+        TR_INFO("XR cycles: {} restarts after {} changed no count or tag: {} textures, {} handles", c_XRRestartCount, c_XRWarmUpRestarts, l_Device.Textures, l_Handles);
+    }
+    else
+    {
+        TR_ERROR("XR cycles: {} restarts after {} to warm up changed {}", c_XRRestartCount, c_XRWarmUpRestarts, l_Changed);
+    }
+}
+
+// The other checks start now, so the mesh loads' time limit starts now too
+void SandboxLayer::EndXRChecks()
+{
+    m_XRPhase = XRPhase::Done;
+    m_XRCaptures = {};
+    m_MeshPhaseFrame = Trinity::Application::Get().GetFrameCount();
 }

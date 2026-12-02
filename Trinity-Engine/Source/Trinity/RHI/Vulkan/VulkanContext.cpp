@@ -201,6 +201,11 @@ namespace Trinity
             return { l_Buffer->Mapped, static_cast<std::size_t>(l_Buffer->Size) };
         }
 
+        DeviceCounts VulkanContext::GetCounts() const
+        {
+            return { m_Buffers.GetCount(), m_Textures.GetCount(), m_Pipelines.GetCount(), m_Samplers.GetCount(), m_QueryPools.GetCount(), m_Bindless.GetCount() };
+        }
+
         bool VulkanContext::IsFormatSupported(Format format, TextureUsage usage, std::uint32_t sampleCount) const
         {
             return VulkanTexture::IsFormatSupported(m_Device, format, usage, sampleCount);

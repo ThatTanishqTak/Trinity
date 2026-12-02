@@ -111,6 +111,8 @@ namespace Trinity
         [[nodiscard]] std::filesystem::path GetExecutablePath();
 
         [[nodiscard]] std::uint32_t GetProcessID();
+        // The process's open handles on Windows and file descriptors elsewhere. 0 when it cannot tell
+        [[nodiscard]] std::uint32_t GetOpenHandleCount();
         // Native debuggers only
         [[nodiscard]] bool IsDebuggerAttached();
 

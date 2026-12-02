@@ -44,6 +44,7 @@ namespace Trinity
 
             [[nodiscard]] const DeviceInfo& GetInfo() const override { return m_Device.GetInfo(); }
             [[nodiscard]] std::vector<MemoryHeapBudget> GetMemoryBudget() const override { return m_Allocator.GetMemoryBudget(); }
+            [[nodiscard]] DeviceCounts GetCounts() const override;
 
             [[nodiscard]] BufferHandle CreateBuffer(const BufferDescription& description) override;
             void DestroyBuffer(BufferHandle buffer) override;
@@ -91,7 +92,7 @@ namespace Trinity
             [[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE GetRenderTargetView(std::uint32_t view) const { return m_RenderTargetViews.GetHandle(view); }
             [[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE GetDepthStencilView(std::uint32_t view) const { return m_DepthStencilViews.GetHandle(view); }
 
-            // For the swap chain, whose buffers become textures with a render target view each
+            // For a swap chain, the window's or the headset's, whose buffers become textures with a view each
             [[nodiscard]] TextureHandle AddSwapChainBuffer(ID3D12Resource* resource, Format format, DXGI_FORMAT resourceFormat, std::uint32_t width, std::uint32_t height);
             void RemoveSwapChainBuffer(TextureHandle texture);
 

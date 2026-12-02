@@ -6,6 +6,7 @@
 #include "Trinity/Renderer/FrameGraph.hpp"
 #include "Trinity/RHI/CommandList.hpp"
 
+#include <cstdint>
 #include <string>
 #include <utility>
 
@@ -55,6 +56,12 @@ namespace Trinity
         }
 
         virtual void OnRenderUI([[maybe_unused]] RHI::CommandList& commands)
+        {
+
+        }
+
+        // In each headset eye's pass, after its clear, with a viewport covering the eye. 0 is the left eye
+        virtual void OnRenderHeadset([[maybe_unused]] RHI::CommandList& commands, [[maybe_unused]] std::uint32_t eye, [[maybe_unused]] std::uint32_t width, [[maybe_unused]] std::uint32_t height)
         {
 
         }
