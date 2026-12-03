@@ -30,8 +30,11 @@ namespace Trinity
         [[nodiscard]] Expected<void, std::string> CreateSession(RHI::Device& device) override;
         void DestroySession() override;
         [[nodiscard]] bool Update() override;
-        [[nodiscard]] XRFrame BeginFrame() override;
-        void EndFrame(bool drawn) override;
+        [[nodiscard]] bool IsRunning() const override { return m_Running; }
+
+    protected:
+        [[nodiscard]] XRFrame OnBeginFrame() override;
+        [[nodiscard]] bool OnEndFrame(bool drawn) override;
 
     private:
         // One swapchain, and the image it lent for this frame. Acquired and not waited keeps it lent
@@ -72,6 +75,7 @@ namespace Trinity
         bool m_Lost = false;
         bool m_FrameFailed = false;
         bool m_PollFailed = false;
+        bool m_ImageWaitReported = false;
         // When the state last changed, as Update saw it, for the warning about a session left Idle
         XRSessionState m_WatchedState = XRSessionState::None;
         std::chrono::steady_clock::time_point m_StateSince;

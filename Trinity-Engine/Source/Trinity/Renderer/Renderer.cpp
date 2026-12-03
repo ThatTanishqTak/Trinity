@@ -250,18 +250,22 @@ namespace Trinity
     {
         TR_PROFILE_FUNCTION();
 
+        // A window of no size, as when minimized, skips the frame, unless the headset's eyes still draw
         m_HeadsetDrawn = false;
-        if (m_Window.GetWidth() == 0 || m_Window.GetHeight() == 0)
+        const bool l_WindowShown = m_Window.GetWidth() != 0 && m_Window.GetHeight() != 0;
+        if (!l_WindowShown && m_HeadsetEyes.empty())
         {
 #if TR_DEBUG_DRAW
             DebugDrawBuffer::Clear();
 #endif
-            m_HeadsetEyes.clear();
 
             return;
         }
 
-        FollowWindow();
+        if (l_WindowShown)
+        {
+            FollowWindow();
+        }
 
         RHI::CommandList& l_Commands = m_Device.BeginFrame();
         for (const Scope<View>& it_View : m_Views)
@@ -302,7 +306,7 @@ namespace Trinity
             }
         }
 
-        BuildFrameGraph(layers);
+        BuildFrameGraph(layers, l_WindowShown);
 #if TR_DEBUG_DRAW
         DebugDrawBuffer::Clear();
 #endif
@@ -339,8 +343,9 @@ namespace Trinity
         ReportFrameRate();
     }
 
-    // World UI documents first, then every view, then the output pass and each added output
-    void Renderer::BuildFrameGraph(LayerStack& layers)
+    // World UI documents first, then every view, the output pass, each added output and the eyes.
+    // A window of no size has none of its own passes, and the eyes are drawn alone
+    void Renderer::BuildFrameGraph(LayerStack& layers, bool windowShown)
     {
         TR_PROFILE_FUNCTION();
 
@@ -350,6 +355,13 @@ namespace Trinity
 #if TR_DEBUG_DRAW
         PrepareDebugLines();
 #endif
+
+        if (!windowShown)
+        {
+            AddHeadsetPasses(layers);
+
+            return;
+        }
 
         if (m_WorldUI != nullptr)
         {
@@ -1178,6 +1190,11 @@ namespace Trinity
             l_Output.Offscreen = CreateOutputTarget(l_Output.Width, l_Output.Height, "Renderer added output");
         }
 
+        if (l_Output.SwapChain)
+        {
+            l_Output.SwapChain->SetBlocking(!m_HeadsetPaced);
+        }
+
         ++m_NextOutputId;
         m_Outputs.push_back(std::move(l_Output));
 
@@ -1400,6 +1417,32 @@ namespace Trinity
         return m_SwapChain ? m_SwapChain->GetHeight() : std::max(m_TargetHeight, 1u);
     }
 
+    // The headset's display, not the window's, then decides when the next frame starts
+    void Renderer::SetHeadsetPaced(bool paced)
+    {
+        if (paced == m_HeadsetPaced)
+        {
+            return;
+        }
+
+        m_HeadsetPaced = paced;
+        if (m_SwapChain)
+        {
+            m_SwapChain->SetVSync(m_VSync && !paced);
+            m_SwapChain->SetBlocking(!paced);
+        }
+
+        for (const Output& it_Output : m_Outputs)
+        {
+            if (it_Output.SwapChain)
+            {
+                it_Output.SwapChain->SetBlocking(!paced);
+            }
+        }
+
+        TR_CORE_TRACE("Renderer: the {} paces the frame", paced ? "headset" : "window");
+    }
+
     void Renderer::SetVSync(bool enabled)
     {
         s_VSyncVariable.Set(enabled);
@@ -1419,7 +1462,7 @@ namespace Trinity
             m_VSync = l_VSync;
             if (m_SwapChain)
             {
-                m_SwapChain->SetVSync(m_VSync);
+                m_SwapChain->SetVSync(m_VSync && !m_HeadsetPaced);
             }
 
             TR_CORE_INFO("Renderer: vsync {}", m_VSync ? "on" : "off");

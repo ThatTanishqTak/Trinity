@@ -624,7 +624,8 @@ div, img { position: absolute; display: block; }
     constexpr std::uint32_t c_XRRestartCount = 10;
     // Frames a session stays focused before it is counted or ended, so its releases are through
     constexpr std::uint64_t c_XRSettleFrames = Trinity::RHI::c_FramesInFlight + 4;
-    // And seconds, so a runtime's own threads and pipes for each session have settled too
+    // And seconds in that state, so a runtime's own threads and pipes for each session have settled
+    // too. The simulated headset's menu and sleep each last as long
     constexpr float c_XRSettleSeconds = 1.0f;
 
     // What XR found as the Sandbox started, once --xr asks for it
@@ -3461,17 +3462,19 @@ bool SandboxLayer::UpdateXR(Trinity::Timestep timestep)
 
     Trinity::Application& l_Application = Trinity::Application::Get();
     Trinity::Renderer& l_Renderer = l_Application.GetRenderer();
-    const bool l_Focused = l_Application.GetXRSessionState() == Trinity::XRSessionState::Focused;
+    const Trinity::XRSessionState l_State = l_Application.GetXRSessionState();
+    const bool l_Focused = l_State == Trinity::XRSessionState::Focused;
     const std::uint64_t l_Frames = l_Application.GetFrameCount() - m_XRPhaseFrame;
     m_XRSeconds += timestep.GetSeconds();
-    m_XRFocusedSeconds = l_Focused ? m_XRFocusedSeconds + timestep.GetSeconds() : 0.0f;
+    m_XRStateSeconds = l_State == m_XRState ? m_XRStateSeconds + timestep.GetSeconds() : 0.0f;
+    m_XRState = l_State;
     const bool l_TimedOut = m_XRSeconds > c_XRTimeoutSeconds;
     const auto a_Enter = [this, &l_Application](XRPhase phase)
     {
         m_XRPhase = phase;
         m_XRPhaseFrame = l_Application.GetFrameCount();
         m_XRSeconds = 0.0f;
-        m_XRFocusedSeconds = 0.0f;
+        m_XRStateSeconds = 0.0f;
     };
 
     switch (m_XRPhase)
@@ -3527,7 +3530,7 @@ bool SandboxLayer::UpdateXR(Trinity::Timestep timestep)
         }
         case XRPhase::Restarting:
         {
-            if (l_Focused && l_Frames >= c_XRSettleFrames && m_XRFocusedSeconds >= c_XRSettleSeconds)
+            if (l_Focused && l_Frames >= c_XRSettleFrames && m_XRStateSeconds >= c_XRSettleSeconds)
             {
                 if (m_XRRestarts == c_XRWarmUpRestarts)
                 {
@@ -3536,7 +3539,15 @@ bool SandboxLayer::UpdateXR(Trinity::Timestep timestep)
                 else if (m_XRRestarts == c_XRWarmUpRestarts + c_XRRestartCount)
                 {
                     CheckXRCounts();
-                    EndXRChecks();
+                    m_XRMenuShown = l_Application.GetXRFrameStats().Shown;
+                    if (l_Application.SimulateXR(Trinity::XRSimulation::OpenMenu))
+                    {
+                        a_Enter(XRPhase::Menu);
+                    }
+                    else
+                    {
+                        EndXRChecks();
+                    }
 
                     break;
                 }
@@ -3548,6 +3559,77 @@ bool SandboxLayer::UpdateXR(Trinity::Timestep timestep)
             else if (l_TimedOut)
             {
                 TR_ERROR("XR cycles: the session was not focused again after restart {} of {}", m_XRRestarts, c_XRRestartCount);
+                EndXRChecks();
+            }
+
+            break;
+        }
+        // Under the menu the frames are still shown, and once it closes the session is focused again
+        case XRPhase::Menu:
+        {
+            if (l_State == Trinity::XRSessionState::Visible && m_XRStateSeconds >= c_XRSettleSeconds)
+            {
+                m_XRMenuShown = l_Application.GetXRFrameStats().Shown - m_XRMenuShown;
+                static_cast<void>(l_Application.SimulateXR(Trinity::XRSimulation::CloseMenu));
+                a_Enter(XRPhase::MenuClosing);
+            }
+            else if (l_TimedOut)
+            {
+                TR_ERROR("XR states: the session was not Visible under the menu after {:.0f} s", c_XRTimeoutSeconds);
+                EndXRChecks();
+            }
+
+            break;
+        }
+        case XRPhase::MenuClosing:
+        {
+            if (l_Focused && m_XRStateSeconds >= c_XRSettleSeconds)
+            {
+                m_XRSleepFrame = 0;
+                static_cast<void>(l_Application.SimulateXR(Trinity::XRSimulation::Sleep));
+                a_Enter(XRPhase::Sleeping);
+            }
+            else if (l_TimedOut)
+            {
+                TR_ERROR("XR states: the session was not focused after the menu closed");
+                EndXRChecks();
+            }
+
+            break;
+        }
+        // Asleep, the session stops and the window paces the frames, of which the headset begins none
+        case XRPhase::Sleeping:
+        {
+            if (l_State == Trinity::XRSessionState::Idle && m_XRSleepFrame == 0)
+            {
+                m_XRSleepFrame = l_Application.GetFrameCount();
+                m_XRSleepBegun = l_Application.GetXRFrameStats().Begun;
+            }
+            else if (l_State == Trinity::XRSessionState::Idle && m_XRStateSeconds >= c_XRSettleSeconds)
+            {
+                m_XRAsleepFrames = l_Application.GetFrameCount() - m_XRSleepFrame;
+                m_XRAsleepBegun = l_Application.GetXRFrameStats().Begun - m_XRSleepBegun;
+                static_cast<void>(l_Application.SimulateXR(Trinity::XRSimulation::Wake));
+                a_Enter(XRPhase::Waking);
+            }
+            else if (l_TimedOut)
+            {
+                TR_ERROR("XR states: the session was not Idle after {:.0f} s asleep", c_XRTimeoutSeconds);
+                EndXRChecks();
+            }
+
+            break;
+        }
+        case XRPhase::Waking:
+        {
+            if (l_Focused && m_XRStateSeconds >= c_XRSettleSeconds)
+            {
+                CheckXRStates();
+                EndXRChecks();
+            }
+            else if (l_TimedOut)
+            {
+                TR_ERROR("XR states: the session was not focused after the headset woke");
                 EndXRChecks();
             }
 
@@ -3676,6 +3758,53 @@ void SandboxLayer::CheckXRCounts()
     else
     {
         TR_ERROR("XR cycles: {} restarts after {} to warm up changed {}", c_XRRestartCount, c_XRWarmUpRestarts, l_Changed);
+    }
+}
+
+// Through the menu, a sleep and a wake: every begun frame ended, frames were shown under the menu,
+// none began asleep while the window ran its own, and they ran no faster than the headset's rate
+void SandboxLayer::CheckXRStates()
+{
+    Trinity::Application& l_Application = Trinity::Application::Get();
+    const Trinity::XRFrameStats l_Stats = l_Application.GetXRFrameStats();
+    const double l_Rate = l_Stats.IntervalTotal > 0 ? 1.0e9 * static_cast<double>(l_Stats.Intervals) / static_cast<double>(l_Stats.IntervalTotal) : 0.0;
+    const double l_HeadsetRate = l_Stats.DisplayPeriod > 0 ? 1.0e9 / static_cast<double>(l_Stats.DisplayPeriod) : 0.0;
+    // This frame has begun, and ends after the layers update
+    const std::uint64_t l_Open = l_Application.IsHeadsetPaced() ? 1 : 0;
+    std::string l_Failed;
+    const auto a_Fail = [&l_Failed](std::string_view reason)
+    {
+        l_Failed += std::format("{}{}", l_Failed.empty() ? "" : "; ", reason);
+    };
+
+    if (l_Stats.Ended + l_Open != l_Stats.Begun)
+    {
+        a_Fail(std::format("{} of {} begun frames did not end", l_Stats.Begun - l_Stats.Ended - l_Open, l_Stats.Begun - l_Open));
+    }
+
+    if (m_XRMenuShown == 0)
+    {
+        a_Fail("no frame was shown under the menu");
+    }
+
+    if (m_XRAsleepBegun != 0 || m_XRAsleepFrames == 0)
+    {
+        a_Fail(std::format("asleep, the headset began {} frames and the window ran {}", m_XRAsleepBegun, m_XRAsleepFrames));
+    }
+
+    // A frame late by a little starts the next one early by as much, so the rate is taken on average
+    if (l_Stats.Intervals == 0 || l_HeadsetRate == 0.0 || l_Rate > l_HeadsetRate * 1.02)
+    {
+        a_Fail(std::format("frames ran at {:.1f} Hz, past the headset's {:.1f} Hz", l_Rate, l_HeadsetRate));
+    }
+
+    if (l_Failed.empty())
+    {
+        TR_INFO("XR states: {} frames ended, {} in the menu, 0 asleep, at {:.1f} of {:.1f} Hz", l_Stats.Ended, m_XRMenuShown, l_Rate, l_HeadsetRate);
+    }
+    else
+    {
+        TR_ERROR("XR states: {}", l_Failed);
     }
 }
 

@@ -39,6 +39,30 @@ namespace Trinity
 
     [[nodiscard]] TRINITY_API std::string_view ToString(XRSessionState state);
 
+    // What checks make the simulated headset do, as its runtime's menu or the headset's sleep would
+    enum class XRSimulation : std::uint8_t
+    {
+        OpenMenu,
+        CloseMenu,
+        Sleep,
+        Wake
+    };
+
+    // The headset's frames since its session was made. Every begun frame ends, shown or not
+    struct XRFrameStats
+    {
+        std::uint64_t Begun = 0;
+        std::uint64_t Ended = 0;
+        std::uint64_t Shown = 0;
+        // Waits for an eye's image that timed out, each made again
+        std::uint64_t ImageWaitTimeouts = 0;
+        // Between frames begun one after another, as the headset paced them, in nanoseconds
+        std::uint64_t Intervals = 0;
+        std::int64_t IntervalTotal = 0;
+        // The runtime's, once it has timed a frame
+        std::int64_t DisplayPeriod = 0;
+    };
+
     // One eye's image size as the headset recommends it, and the most it takes
     struct XRView
     {

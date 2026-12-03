@@ -5,10 +5,13 @@
 #include "Trinity/Core/Log.hpp"
 #include "Trinity/Core/Version.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace Trinity
@@ -95,6 +98,7 @@ namespace Trinity
 
     void SimulatedXRSystem::DestroySession()
     {
+        ReportFrames();
         for (Eye& it_Eye : m_Eyes)
         {
             for (const RHI::TextureHandle it_Image : it_Eye.Images)
@@ -110,18 +114,20 @@ namespace Trinity
 
         m_Index = 0;
         m_Acquired = false;
+        m_MenuOpen = false;
+        m_Asleep = false;
         SetSessionState(XRSessionState::None);
     }
 
-    // A state further each frame until Focused, as a runtime moves a session that shows its frames
+    // A state further each frame, as a runtime moves a session
     bool SimulatedXRSystem::Update()
     {
-        if (m_State != XRSessionState::None && m_State < XRSessionState::Focused)
+        if (m_State != XRSessionState::None)
         {
-            SetSessionState(static_cast<XRSessionState>(std::to_underlying(m_State) + 1));
+            SetSessionState(GetNextState());
         }
 
-        if (m_State >= XRSessionState::Synchronized)
+        if (IsRunning())
         {
             ReportDisplayPeriod(c_DisplayPeriod);
         }
@@ -129,15 +135,102 @@ namespace Trinity
         return true;
     }
 
-    // Running from Synchronized, as a begun OpenXR session is, and shown from Visible
-    XRFrame SimulatedXRSystem::BeginFrame()
+    // Towards Focused, Visible under the menu, or Idle asleep, by the states a runtime passes through
+    XRSessionState SimulatedXRSystem::GetNextState() const
+    {
+        switch (m_State)
+        {
+            case XRSessionState::Idle:
+            {
+                return m_Asleep ? XRSessionState::Idle : XRSessionState::Ready;
+            }
+            case XRSessionState::Ready:
+            {
+                return XRSessionState::Synchronized;
+            }
+            case XRSessionState::Synchronized:
+            {
+                return m_Asleep ? XRSessionState::Stopping : XRSessionState::Visible;
+            }
+            case XRSessionState::Visible:
+            {
+                return m_Asleep ? XRSessionState::Synchronized : m_MenuOpen ? XRSessionState::Visible : XRSessionState::Focused;
+            }
+            case XRSessionState::Focused:
+            {
+                return m_Asleep || m_MenuOpen ? XRSessionState::Visible : XRSessionState::Focused;
+            }
+            case XRSessionState::Stopping:
+            {
+                return XRSessionState::Idle;
+            }
+            default:
+            {
+                return m_State;
+            }
+        }
+    }
+
+    // Running from Synchronized, as a begun OpenXR session is, until it stops
+    bool SimulatedXRSystem::IsRunning() const
+    {
+        return m_State >= XRSessionState::Synchronized && m_State <= XRSessionState::Focused;
+    }
+
+    bool SimulatedXRSystem::Simulate(XRSimulation simulation)
+    {
+        switch (simulation)
+        {
+            case XRSimulation::OpenMenu:
+            {
+                m_MenuOpen = true;
+                TR_CORE_INFO("XR: the simulated headset opens its menu");
+
+                break;
+            }
+            case XRSimulation::CloseMenu:
+            {
+                m_MenuOpen = false;
+                TR_CORE_INFO("XR: the simulated headset closes its menu");
+
+                break;
+            }
+            case XRSimulation::Sleep:
+            {
+                m_Asleep = true;
+                TR_CORE_INFO("XR: the simulated headset goes to sleep");
+
+                break;
+            }
+            case XRSimulation::Wake:
+            {
+                m_Asleep = false;
+                TR_CORE_INFO("XR: the simulated headset wakes");
+
+                break;
+            }
+        }
+
+        return true;
+    }
+
+    // Waits out the display period from the frame before, or from now after a pause, as xrWaitFrame
+    // does. Shown from Visible
+    XRFrame SimulatedXRSystem::OnBeginFrame()
     {
         XRFrame l_Frame;
-        if (m_State < XRSessionState::Synchronized || m_State > XRSessionState::Focused)
+        if (!IsRunning())
         {
             return l_Frame;
         }
 
+        const auto l_Now = std::chrono::steady_clock::now();
+        if (l_Now < m_NextFrame)
+        {
+            std::this_thread::sleep_until(m_NextFrame);
+        }
+
+        m_NextFrame = std::max(m_NextFrame, l_Now) + std::chrono::nanoseconds(c_DisplayPeriod);
         l_Frame.Begun = true;
         l_Frame.Draw = m_State >= XRSessionState::Visible;
         m_Acquired = l_Frame.Draw;
@@ -151,11 +244,11 @@ namespace Trinity
     }
 
     // The next frame takes the next images, as a swapchain hands them out
-    void SimulatedXRSystem::EndFrame(bool drawn)
+    bool SimulatedXRSystem::OnEndFrame(bool drawn)
     {
         if (!std::exchange(m_Acquired, false))
         {
-            return;
+            return true;
         }
 
         for (Eye& it_Eye : m_Eyes)
@@ -164,6 +257,8 @@ namespace Trinity
         }
 
         m_Index = (m_Index + 1) % c_ImageCount;
+
+        return true;
     }
 }
 

@@ -72,6 +72,8 @@ namespace Trinity
 
             void Resize(std::uint32_t width, std::uint32_t height) override;
             void SetVSync(bool enabled) override;
+            // Nothing waits on a null swap chain
+            void SetBlocking(bool) override {}
 
             [[nodiscard]] Format GetFormat() const override { return m_Specification.ImageFormat; }
             [[nodiscard]] std::uint32_t GetWidth() const override { return m_Specification.Width; }

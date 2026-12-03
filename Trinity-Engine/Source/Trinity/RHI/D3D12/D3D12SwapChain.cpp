@@ -131,9 +131,11 @@ namespace Trinity
 
             m_Acquired = false;
 
+            // Without blocking, a present that would wait for a free buffer is skipped
             const bool l_Tearing = !m_Specification.VSync && m_Device.IsTearingSupported();
-            const HRESULT l_Result = m_SwapChain->Present(m_Specification.VSync ? 1 : 0, l_Tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
-            if (FAILED(l_Result) && !m_ReportedFailure)
+            const UINT l_Flags = (l_Tearing ? DXGI_PRESENT_ALLOW_TEARING : 0) | (m_Blocking ? 0 : DXGI_PRESENT_DO_NOT_WAIT);
+            const HRESULT l_Result = m_SwapChain->Present(m_Specification.VSync ? 1 : 0, l_Flags);
+            if (FAILED(l_Result) && l_Result != DXGI_ERROR_WAS_STILL_DRAWING && !m_ReportedFailure)
             {
                 TR_CORE_ERROR("D3D12: present failed ({})", FormatResult(l_Result));
                 m_ReportedFailure = true;
@@ -166,6 +168,11 @@ namespace Trinity
         void D3D12SwapChain::SetVSync(bool enabled)
         {
             m_Specification.VSync = enabled;
+        }
+
+        void D3D12SwapChain::SetBlocking(bool blocking)
+        {
+            m_Blocking = blocking;
         }
 
         bool D3D12SwapChain::AddBuffers()

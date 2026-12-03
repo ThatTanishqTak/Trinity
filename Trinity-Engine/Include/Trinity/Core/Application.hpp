@@ -122,6 +122,12 @@ namespace Trinity
         [[nodiscard]] XRSessionState GetXRSessionState() const;
         // Once this frame has ended, the headset's session ends and another is made. False without one
         bool RestartXRSession();
+        // While the headset's session runs, the headset paces the frame and the window follows
+        [[nodiscard]] bool IsHeadsetPaced() const { return m_HeadsetPaced; }
+        // The headset's frames since its session was made. Empty without one
+        [[nodiscard]] XRFrameStats GetXRFrameStats() const;
+        // For checks on the simulated headset. False from a runtime, or without a headset
+        bool SimulateXR(XRSimulation simulation);
         [[nodiscard]] std::uint64_t GetFrameCount() const { return m_FrameCount; }
 
         [[nodiscard]] static Application& Get();
@@ -129,6 +135,7 @@ namespace Trinity
     private:
         void Run();
         void RunFrame(bool pollEvents);
+        [[nodiscard]] bool RunRefreshFrame();
         void StartXR(std::vector<GraphicsAPI>& fallbacks);
         void CreateDevice(std::span<const GraphicsAPI> fallbacks);
         void StartXRSession();
@@ -154,6 +161,9 @@ namespace Trinity
         bool m_Running = true;
         bool m_Minimized = false;
         bool m_XRRestart = false;
+        bool m_HeadsetPaced = false;
+        // From the window's events to the frame's end, when the window's refresh is refused
+        bool m_InFrame = false;
 
         static Application* s_Instance;
 

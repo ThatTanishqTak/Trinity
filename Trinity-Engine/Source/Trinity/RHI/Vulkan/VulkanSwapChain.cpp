@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <string_view>
 #include <vector>
 
@@ -282,13 +283,20 @@ namespace Trinity
                 return {};
             }
 
+            // Without blocking, no image ready at once skips this frame's present
             const VkSemaphore l_Acquire = m_AcquireSemaphores[m_Device.GetFrameSlot()];
-            const auto a_Acquire = [this, l_Acquire]() { return vkAcquireNextImageKHR(m_Device.GetHandle(), m_SwapChain, UINT64_MAX, l_Acquire, VK_NULL_HANDLE, &m_ImageIndex); };
+            const std::uint64_t l_Timeout = m_Blocking ? UINT64_MAX : 0;
+            const auto a_Acquire = [this, l_Acquire, l_Timeout]() { return vkAcquireNextImageKHR(m_Device.GetHandle(), m_SwapChain, l_Timeout, l_Acquire, VK_NULL_HANDLE, &m_ImageIndex); };
 
             VkResult l_Result = a_Acquire();
             if (l_Result == VK_ERROR_OUT_OF_DATE_KHR && Recreate())
             {
                 l_Result = a_Acquire();
+            }
+
+            if (l_Result == VK_NOT_READY || l_Result == VK_TIMEOUT)
+            {
+                return {};
             }
 
             if (l_Result != VK_SUCCESS && l_Result != VK_SUBOPTIMAL_KHR)
@@ -352,6 +360,11 @@ namespace Trinity
                 m_Specification.VSync = enabled;
                 Recreate();
             }
+        }
+
+        void VulkanSwapChain::SetBlocking(bool blocking)
+        {
+            m_Blocking = blocking;
         }
 
         // Reported once, since a failing swap chain would otherwise log every frame

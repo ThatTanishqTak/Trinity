@@ -422,7 +422,7 @@ namespace Trinity
 
         m_Window = Window::Create(m_Specification.Window);
         m_Window->SetEventCallback(TR_BIND_EVENT_FN(OnEvent));
-        m_Window->SetRefreshCallback([this]() { RunFrame(false); });
+        m_Window->SetRefreshCallback([this]() { return RunRefreshFrame(); });
 
         // Only an application with a window reads gamepads, so a headless one has none
         if (!m_Specification.Window.Headless)
@@ -705,14 +705,15 @@ namespace Trinity
     {
         m_LastFrameTime = std::chrono::steady_clock::now();
 
-        // A counted run, or one without a window, is never held to the background rate
+        // A counted run, or one without a window, is never held to the background rate, nor one the
+        // headset paces
         const bool l_Background = m_Specification.BackgroundFrameRate > 0.0f && m_Specification.MaxFrames == 0 && m_Window->GetNativeHandle() != nullptr;
         const auto l_BackgroundFrame = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1.0 / (l_Background ? m_Specification.BackgroundFrameRate : 1.0f)));
         while (m_Running)
         {
             const auto l_FrameStart = std::chrono::steady_clock::now();
             RunFrame(true);
-            if (l_Background && m_Running && (m_Minimized || m_Window->IsMinimized() || !m_Window->IsFocused()))
+            if (l_Background && m_Running && !m_HeadsetPaced && (m_Minimized || m_Window->IsMinimized() || !m_Window->IsFocused()))
             {
                 std::this_thread::sleep_until(l_FrameStart + l_BackgroundFrame);
             }
@@ -746,6 +747,8 @@ namespace Trinity
             Input::PollGamepads([this](Event& event) { OnEvent(event); });
         }
 
+        m_InFrame = true;
+
         // The runtime's events, then the headset's frame, which waits for the headset while it runs
         if (m_XRSystem && !m_XRSystem->Update())
         {
@@ -753,6 +756,8 @@ namespace Trinity
             RequestClose();
         }
 
+        m_HeadsetPaced = m_XRSystem && m_XRSystem->IsRunning();
+        m_Renderer->SetHeadsetPaced(m_HeadsetPaced);
         const XRFrame l_XRFrame = m_XRSystem ? m_XRSystem->BeginFrame() : XRFrame{};
         bool l_XRDrawn = false;
 
@@ -767,7 +772,8 @@ namespace Trinity
 
         AssetManager::Update();
 
-        if (!m_Minimized)
+        // A minimized window stops its own frames, but not the headset's
+        if (!m_Minimized || m_HeadsetPaced)
         {
             TR_PROFILE_SCOPE("LayerStack::OnUpdate");
             for (const Scope<Layer>& it_Layer : m_LayerStack)
@@ -814,6 +820,22 @@ namespace Trinity
         {
             Close();
         }
+
+        m_InFrame = false;
+    }
+
+    // From the window's drag and resize loop. Refused inside a frame, so no frame begins in another.
+    // While the headset paces them, frames follow at once
+    bool Application::RunRefreshFrame()
+    {
+        if (m_InFrame)
+        {
+            return false;
+        }
+
+        RunFrame(false);
+
+        return m_HeadsetPaced && m_Running;
     }
 
     XRSessionState Application::GetXRSessionState() const
@@ -826,6 +848,16 @@ namespace Trinity
         m_XRRestart = m_XRSystem != nullptr;
 
         return m_XRRestart;
+    }
+
+    XRFrameStats Application::GetXRFrameStats() const
+    {
+        return m_XRSystem ? m_XRSystem->GetFrameStats() : XRFrameStats{};
+    }
+
+    bool Application::SimulateXR(XRSimulation simulation)
+    {
+        return m_XRSystem && m_XRSystem->Simulate(simulation);
     }
 
     void Application::OnEvent(Event& event)

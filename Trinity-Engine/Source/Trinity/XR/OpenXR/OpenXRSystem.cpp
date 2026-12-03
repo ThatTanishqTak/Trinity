@@ -24,6 +24,9 @@ namespace Trinity
     {
         // How long a session may wait in Idle before the log says so, once for each wait
         constexpr std::chrono::seconds c_IdleWarning{ 10 };
+        // A wait for an eye's image that times out is made again, up to a second in all
+        constexpr XrDuration c_ImageWait = 100'000'000;
+        constexpr std::uint32_t c_ImageWaits = 10;
 
         // The extension binding a device of this API to the runtime. Null where OpenXR has none
         const char* GetBindingExtension(GraphicsAPI api)
@@ -507,7 +510,7 @@ namespace Trinity
     }
 
     // Waited for and begun while the session runs. A frame not shown still ends, with nothing in it
-    XRFrame OpenXRSystem::BeginFrame()
+    XRFrame OpenXRSystem::OnBeginFrame()
     {
         XRFrame l_Frame;
         if (!m_Running)
@@ -581,7 +584,7 @@ namespace Trinity
         return l_Count == m_Views.size() && (l_State.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) != 0;
     }
 
-    // An image whose wait failed stays acquired, and is waited for again next frame
+    // An image whose wait failed or kept timing out stays acquired, and is waited for again next frame
     bool OpenXRSystem::AcquireImage(Eye& eye)
     {
         const OpenXRFunctions& l_XR = m_Loader.GetFunctions();
@@ -599,8 +602,25 @@ namespace Trinity
         }
 
         XrSwapchainImageWaitInfo l_Wait = OpenXR::MakeInfo<XrSwapchainImageWaitInfo>(XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO);
-        l_Wait.timeout = XR_INFINITE_DURATION;
-        if (const XrResult l_Result = l_XR.WaitSwapchainImage(eye.Swapchain, &l_Wait); l_Result != XR_SUCCESS)
+        l_Wait.timeout = c_ImageWait;
+        XrResult l_Result = XR_TIMEOUT_EXPIRED;
+        for (std::uint32_t it_Wait = 0; it_Wait < c_ImageWaits && l_Result == XR_TIMEOUT_EXPIRED; ++it_Wait)
+        {
+            l_Result = l_XR.WaitSwapchainImage(eye.Swapchain, &l_Wait);
+            m_Frames.ImageWaitTimeouts += l_Result == XR_TIMEOUT_EXPIRED ? 1 : 0;
+        }
+
+        if (l_Result == XR_TIMEOUT_EXPIRED)
+        {
+            if (!std::exchange(m_ImageWaitReported, true))
+            {
+                TR_CORE_WARN("XR: an eye's image was not ready after {} ms, so the frame shows nothing", c_ImageWait * c_ImageWaits / 1'000'000);
+            }
+
+            return false;
+        }
+
+        if (l_Result != XR_SUCCESS)
         {
             ReportFrameFailure("xrWaitSwapchainImage", l_Result);
 
@@ -613,7 +633,7 @@ namespace Trinity
     }
 
     // The images go back after the work drawing them is submitted, which the runtime waits for
-    void OpenXRSystem::EndFrame(bool drawn)
+    bool OpenXRSystem::OnEndFrame(bool drawn)
     {
         const OpenXRFunctions& l_XR = m_Loader.GetFunctions();
         for (Eye& it_Eye : m_Eyes)
@@ -658,7 +678,11 @@ namespace Trinity
         if (const XrResult l_Result = l_XR.EndFrame(m_Session, &l_End); XR_FAILED(l_Result))
         {
             ReportFrameFailure("xrEndFrame", l_Result);
+
+            return false;
         }
+
+        return true;
     }
 
     void OpenXRSystem::ReportFrameFailure(std::string_view call, XrResult result)
@@ -673,6 +697,7 @@ namespace Trinity
     // The textures' views go at once, so the GPU must be done with the images first
     void OpenXRSystem::DestroySession()
     {
+        ReportFrames();
         const OpenXRFunctions& l_XR = m_Loader.GetFunctions();
         if (m_Device != nullptr && std::ranges::any_of(m_Eyes, [](const Eye& eye) { return !eye.Images.empty(); }))
         {

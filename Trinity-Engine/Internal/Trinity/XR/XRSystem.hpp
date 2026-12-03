@@ -8,7 +8,9 @@
 #include "Trinity/XR/XRTypes.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -45,24 +47,38 @@ namespace Trinity
         virtual void DestroySession() = 0;
         // Once a frame: the runtime's events. False to quit
         [[nodiscard]] virtual bool Update() = 0;
+        // From the session's beginning to its end, while frames are waited for and the headset paces them
+        [[nodiscard]] virtual bool IsRunning() const = 0;
+        // Only the simulated headset takes these. False from a runtime
+        virtual bool Simulate(XRSimulation) { return false; }
+
         // Before the layers update. Waits for the headset while the session runs, then acquires the eyes'
-        [[nodiscard]] virtual XRFrame BeginFrame() = 0;
+        [[nodiscard]] XRFrame BeginFrame();
         // After the frame's work is submitted. Drawn shows the eyes, or the frame ends with nothing in it
-        virtual void EndFrame(bool drawn) = 0;
+        void EndFrame(bool drawn);
 
         [[nodiscard]] const XRInfo& GetInfo() const { return m_Info; }
         [[nodiscard]] XRSessionState GetSessionState() const { return m_State; }
+        [[nodiscard]] const XRFrameStats& GetFrameStats() const { return m_Frames; }
 
     protected:
+        // BeginFrame's and EndFrame's work, which they count. False when the runtime refused the end
+        [[nodiscard]] virtual XRFrame OnBeginFrame() = 0;
+        [[nodiscard]] virtual bool OnEndFrame(bool drawn) = 0;
+
         // sRGB first, so the images encode what the renderer writes in linear light
         static constexpr std::array<RHI::Format, 4> c_ImageFormats{ RHI::Format::RGBA8Srgb, RHI::Format::BGRA8Srgb, RHI::Format::RGBA8Unorm, RHI::Format::BGRA8Unorm };
 
         void SetSessionState(XRSessionState state);
         // Logged once, from the first frame the runtime times
         void ReportDisplayPeriod(std::int64_t nanoseconds);
+        // As the session ends, its frames are logged and counted again from nothing
+        void ReportFrames();
 
         XRInfo m_Info;
         XRSessionState m_State = XRSessionState::None;
+        XRFrameStats m_Frames;
+        std::optional<std::chrono::steady_clock::time_point> m_LastBegin;
         bool m_PeriodReported = false;
     };
 

@@ -28,6 +28,7 @@ namespace Trinity
 
             void Resize(std::uint32_t width, std::uint32_t height) override;
             void SetVSync(bool enabled) override;
+            void SetBlocking(bool blocking) override;
 
             [[nodiscard]] Format GetFormat() const override { return m_Format; }
             [[nodiscard]] std::uint32_t GetWidth() const override { return m_Width; }
@@ -55,6 +56,7 @@ namespace Trinity
             std::array<VkSemaphore, c_FramesInFlight> m_AcquireSemaphores{};
             std::uint32_t m_ImageIndex = 0;
             bool m_Acquired = false;
+            bool m_Blocking = true;
             bool m_OutOfDate = false;
             bool m_ReportedFailure = false;
         };

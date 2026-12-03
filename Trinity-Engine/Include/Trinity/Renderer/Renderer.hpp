@@ -127,8 +127,11 @@ namespace Trinity
 
         // For the next frame only: each eye cleared, then drawn by every layer's OnRenderHeadset
         void SetHeadsetEyes(std::span<const HeadsetEye> eyes);
-        // Whether the last frame drew the eyes it was given. A window of no size draws nothing
+        // Whether the last frame drew the eyes it was given
         [[nodiscard]] bool DrewHeadset() const { return m_HeadsetDrawn; }
+        // Between frames. While the headset paces the frame, the windows present without vsync and
+        // skip a present that would wait, and a window of no size still lets the eyes draw
+        void SetHeadsetPaced(bool paced);
         // The next eyes drawn, copied as their format stores them and handed back as captures are
         void RequestHeadsetCapture() { m_HeadsetCaptureWanted = true; }
         [[nodiscard]] std::optional<ViewCapture> TakeHeadsetCapture(std::uint32_t eye);
@@ -231,7 +234,7 @@ namespace Trinity
         [[nodiscard]] View* FindView(ViewID view) const;
         [[nodiscard]] RHI::PipelineHandle CreateFullscreenPipeline(std::string_view shader, RHI::Format format, std::string_view debugName, std::string_view consequence, bool alphaBlend = false, RHI::PrimitiveTopology topology = RHI::PrimitiveTopology::TriangleList);
         void CreatePicking();
-        void BuildFrameGraph(LayerStack& layers);
+        void BuildFrameGraph(LayerStack& layers, bool windowShown);
         [[nodiscard]] FrameGraphTexture AddViewPasses(FrameGraph& graph, View& view, LayerStack* layers);
         [[nodiscard]] EntityTargets AddEntityPasses(FrameGraph& graph, View& view, const Renderer3D::Passes& passes);
         void AddOutlinePass(FrameGraph& graph, const View& view, const EntityTargets& targets, FrameGraphTexture display);
@@ -323,6 +326,7 @@ namespace Trinity
 #endif
         bool m_SceneCopy = true;
         bool m_VSync = true;
+        bool m_HeadsetPaced = false;
         std::array<float, 4> m_ClearColor{ 0.1f, 0.1f, 0.12f, 1.0f };
 
         std::chrono::steady_clock::time_point m_StartTime;

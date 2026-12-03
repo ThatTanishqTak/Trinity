@@ -88,7 +88,8 @@ namespace Trinity
     {
     public:
         using EventCallback = std::function<void(Event&)>;
-        using RefreshCallback = std::function<void()>;
+        // Runs a frame while the window holds the thread. True asks for another at once, unless input waits
+        using RefreshCallback = std::function<bool()>;
 
         virtual ~Window() = default;
 

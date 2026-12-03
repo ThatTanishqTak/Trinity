@@ -744,7 +744,8 @@ namespace Trinity
         }
     }
 
-    // Runs a frame from inside Win32's drag and resize loop, which holds the thread until release
+    // Runs a frame from inside Win32's drag and resize loop, which holds the thread until release.
+    // While the callback asks, as a headset pacing the frame does, frames follow until a message waits
     void WindowsWindow::Refresh()
     {
         if (!m_RefreshCallback || m_Refreshing)
@@ -753,7 +754,12 @@ namespace Trinity
         }
 
         m_Refreshing = true;
-        m_RefreshCallback();
+        bool l_Again = false;
+        do
+        {
+            l_Again = m_RefreshCallback() && HIWORD(::GetQueueStatus(QS_INPUT | QS_POSTMESSAGE | QS_SENDMESSAGE | QS_PAINT)) == 0;
+        } while (l_Again);
+
         m_Refreshing = false;
     }
 

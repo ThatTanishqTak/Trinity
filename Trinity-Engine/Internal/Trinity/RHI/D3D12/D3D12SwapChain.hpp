@@ -27,6 +27,7 @@ namespace Trinity
 
             void Resize(std::uint32_t width, std::uint32_t height) override;
             void SetVSync(bool enabled) override;
+            void SetBlocking(bool blocking) override;
 
             [[nodiscard]] Format GetFormat() const override { return m_Format; }
             [[nodiscard]] std::uint32_t GetWidth() const override { return m_Width; }
@@ -47,6 +48,7 @@ namespace Trinity
             std::uint32_t m_Width = 0;
             std::uint32_t m_Height = 0;
             bool m_Acquired = false;
+            bool m_Blocking = true;
             bool m_ReportedFailure = false;
         };
     }

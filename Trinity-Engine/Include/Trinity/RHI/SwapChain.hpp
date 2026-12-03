@@ -31,6 +31,8 @@ namespace Trinity
 
             virtual void Resize(std::uint32_t width, std::uint32_t height) = 0;
             virtual void SetVSync(bool enabled) = 0;
+            // Off while a headset paces the frame: a swap chain that would wait skips that present
+            virtual void SetBlocking(bool blocking) = 0;
 
             [[nodiscard]] virtual Format GetFormat() const = 0;
             [[nodiscard]] virtual std::uint32_t GetWidth() const = 0;

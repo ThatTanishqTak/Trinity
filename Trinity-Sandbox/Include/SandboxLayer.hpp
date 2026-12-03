@@ -44,7 +44,8 @@ private:
         Done
     };
 
-    // Before the other checks: the focused session's eyes read back, then the session made ten times
+    // Before the other checks: the focused session's eyes read back, then the session made ten times.
+    // The simulated headset then opens its menu, sleeps and wakes
     enum class XRPhase : std::uint8_t
     {
         Off,
@@ -52,6 +53,10 @@ private:
         Capturing,
         Settling,
         Restarting,
+        Menu,
+        MenuClosing,
+        Sleeping,
+        Waking,
         Done
     };
 
@@ -120,6 +125,7 @@ private:
     void CheckHeadsetCapture();
     [[nodiscard]] XRCounts TakeXRCounts() const;
     void CheckXRCounts();
+    void CheckXRStates();
     void EndXRChecks();
 
     Trinity::Scope<Trinity::AssetRegistry> m_SpriteRegistry;
@@ -172,7 +178,15 @@ private:
     std::uint32_t m_XRRestarts = 0;
     std::uint64_t m_XRPhaseFrame = 0;
     float m_XRSeconds = 0.0f;
-    float m_XRFocusedSeconds = 0.0f;
+    // How long the session has been in its state within this phase
+    Trinity::XRSessionState m_XRState = Trinity::XRSessionState::None;
+    float m_XRStateSeconds = 0.0f;
+    // What the menu and the sleep left: frames shown under the menu, and begun or run while asleep
+    std::uint64_t m_XRMenuShown = 0;
+    std::uint64_t m_XRSleepBegun = 0;
+    std::uint64_t m_XRSleepFrame = 0;
+    std::uint64_t m_XRAsleepBegun = 0;
+    std::uint64_t m_XRAsleepFrames = 0;
 
     float m_ClearHue = 0.0f;
     float m_SecondsSinceReport = 0.0f;
