@@ -1,4 +1,5 @@
-// Exposure, tone curve, clamp and sRGB encoding, as ApplyToneMapping does on the CPU
+// Exposure, tone curve, clamp and sRGB encoding, as ApplyToneMapping does on the CPU. A target that
+// encodes as it is written, such as a headset's sRGB image, takes linear light
 #include "Bindless.slang"
 #include "Color.slang"
 
@@ -7,6 +8,7 @@ struct PushData
     DescriptorHandle<Texture2D> Scene;
     float Exposure;
     uint Curve;
+    uint Linear;
 };
 
 [[vk::push_constant]] ConstantBuffer<PushData> g_Push;
@@ -57,5 +59,7 @@ float4 PixelMain(float4 position: SV_Position) : SV_Target
         l_Color = PBRNeutral(l_Color);
     }
 
-    return float4(LinearToSrgb(saturate(l_Color)), 1.0);
+    const float3 l_Clamped = saturate(l_Color);
+
+    return float4(g_Push.Linear != 0 ? l_Clamped : LinearToSrgb(l_Clamped), 1.0);
 }

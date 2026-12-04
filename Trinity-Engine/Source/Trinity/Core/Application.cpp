@@ -758,7 +758,7 @@ namespace Trinity
 
         m_HeadsetPaced = m_XRSystem && m_XRSystem->IsRunning();
         m_Renderer->SetHeadsetPaced(m_HeadsetPaced);
-        const XRFrame l_XRFrame = m_XRSystem ? m_XRSystem->BeginFrame() : XRFrame{};
+        XRFrame l_XRFrame = m_XRSystem ? m_XRSystem->BeginFrame() : XRFrame{};
         bool l_XRDrawn = false;
 
         const auto l_Now = std::chrono::steady_clock::now();
@@ -786,6 +786,8 @@ namespace Trinity
                 m_GameUI->Update(l_Timestep);
             }
 
+            // As late as can be, after gameplay has moved for this frame
+            l_XRFrame.Draw = l_XRFrame.Draw && m_XRSystem->LocateEyes(l_XRFrame.Eyes);
             if (l_XRFrame.Draw)
             {
                 m_Renderer->SetHeadsetEyes(l_XRFrame.Eyes);

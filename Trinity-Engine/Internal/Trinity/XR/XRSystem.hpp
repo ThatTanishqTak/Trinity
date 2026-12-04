@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -54,6 +55,9 @@ namespace Trinity
 
         // Before the layers update. Waits for the headset while the session runs, then acquires the eyes'
         [[nodiscard]] XRFrame BeginFrame();
+        // After the layers update, as late as can be before the eyes are drawn: their poses and fields of
+        // view for the time the frame is shown. False without tracking, so the frame shows nothing
+        [[nodiscard]] virtual bool LocateEyes(std::span<HeadsetEye> eyes) = 0;
         // After the frame's work is submitted. Drawn shows the eyes, or the frame ends with nothing in it
         void EndFrame(bool drawn);
 

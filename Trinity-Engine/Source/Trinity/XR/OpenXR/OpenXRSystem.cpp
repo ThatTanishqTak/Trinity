@@ -5,14 +5,19 @@
 #include "Trinity/Core/Platform.hpp"
 #include "Trinity/XR/OpenXR/OpenXRUtilities.hpp"
 
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <format>
 #include <initializer_list>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -541,7 +546,7 @@ namespace Trinity
         }
 
         l_Frame.Begun = true;
-        if (l_State.shouldRender != XR_TRUE || !LocateViews())
+        if (l_State.shouldRender != XR_TRUE)
         {
             return l_Frame;
         }
@@ -562,8 +567,9 @@ namespace Trinity
         return l_Frame;
     }
 
-    // At the time the frame is shown, in local space. Without a valid orientation nothing is drawn
-    bool OpenXRSystem::LocateViews()
+    // At the time the frame is shown, in local space, as the projection layer gives them back. Without
+    // a valid orientation nothing is drawn
+    bool OpenXRSystem::LocateEyes(std::span<HeadsetEye> eyes)
     {
         XrViewLocateInfo l_Locate = OpenXR::MakeInfo<XrViewLocateInfo>(XR_TYPE_VIEW_LOCATE_INFO);
         l_Locate.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -581,7 +587,21 @@ namespace Trinity
             return false;
         }
 
-        return l_Count == m_Views.size() && (l_State.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) != 0;
+        if (l_Count != m_Views.size() || (l_State.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) == 0)
+        {
+            return false;
+        }
+
+        for (std::size_t it_Eye = 0; it_Eye < std::min(eyes.size(), m_Views.size()); ++it_Eye)
+        {
+            const XrPosef& l_Pose = m_Views[it_Eye].pose;
+            const XrFovf& l_Fov = m_Views[it_Eye].fov;
+            const glm::quat l_Orientation(l_Pose.orientation.w, l_Pose.orientation.x, l_Pose.orientation.y, l_Pose.orientation.z);
+            eyes[it_Eye].Pose = glm::translate(glm::mat4(1.0f), glm::vec3(l_Pose.position.x, l_Pose.position.y, l_Pose.position.z)) * glm::mat4_cast(l_Orientation);
+            eyes[it_Eye].Tangents = glm::vec4(std::tan(l_Fov.angleLeft), std::tan(l_Fov.angleRight), std::tan(l_Fov.angleUp), std::tan(l_Fov.angleDown));
+        }
+
+        return true;
     }
 
     // An image whose wait failed or kept timing out stays acquired, and is waited for again next frame

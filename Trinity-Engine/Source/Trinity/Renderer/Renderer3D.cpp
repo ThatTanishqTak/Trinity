@@ -452,6 +452,29 @@ namespace Trinity
         return l_View;
     }
 
+    RenderView RenderView::FromEye(const glm::mat4& world, const glm::vec4& tangents, float nearPlane)
+    {
+        return FromMatrices(glm::inverse(world), MakeEyeProjection(tangents, nearPlane), false);
+    }
+
+    // Each edge's tangent maps to -1 or 1, off centre by the third column. Reversed depth: near maps to
+    // 1, and depth falls towards 0 at infinity
+    glm::mat4 RenderView::MakeEyeProjection(const glm::vec4& tangents, float nearPlane)
+    {
+        const float l_Width = tangents.y - tangents.x;
+        const float l_Height = tangents.z - tangents.w;
+
+        glm::mat4 l_Projection(0.0f);
+        l_Projection[0][0] = 2.0f / l_Width;
+        l_Projection[1][1] = 2.0f / l_Height;
+        l_Projection[2][0] = (tangents.y + tangents.x) / l_Width;
+        l_Projection[2][1] = (tangents.z + tangents.w) / l_Height;
+        l_Projection[2][3] = -1.0f;
+        l_Projection[3][2] = nearPlane;
+
+        return l_Projection;
+    }
+
     // The ends are exact, so the last slice ends at Far on the GPU as on the CPU
     float ClusterGrid::GetSliceDepth(std::uint32_t slice) const
     {

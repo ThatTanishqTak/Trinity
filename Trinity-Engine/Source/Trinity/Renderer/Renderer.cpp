@@ -33,7 +33,7 @@ namespace Trinity
 
         constexpr RHI::Format c_SceneFormat = RHI::Format::RGBA16Float;
         constexpr RHI::Format c_DisplayFormat = RHI::Format::RGBA8Unorm;
-        // What each headset eye is cleared to before the layers draw into it
+        // What a headset eye with no scene submitted to its view is cleared to before the layers draw
         constexpr std::array<float, 4> c_HeadsetClearColor{ 0.0f, 0.0f, 0.0f, 1.0f };
         constexpr std::array<std::string_view, Renderer::c_HeadsetEyes> c_HeadsetEyeNames{ "Left eye", "Right eye" };
 
@@ -43,9 +43,16 @@ namespace Trinity
             std::array<std::uint32_t, 2> Scene{};
             float Exposure = 1.0f;
             std::uint32_t Curve = 0;
+            std::uint32_t Linear = 0;
         };
 
-        static_assert(sizeof(TonemapPushData) == 16);
+        static_assert(sizeof(TonemapPushData) == 20);
+
+        // A target in one of these formats encodes linear light itself as it is written
+        bool IsSrgb(RHI::Format format)
+        {
+            return format == RHI::Format::RGBA8Srgb || format == RHI::Format::BGRA8Srgb;
+        }
 
         // Laid out as EntityPick.slang reads it
         struct PickPushData
@@ -220,6 +227,7 @@ namespace Trinity
         m_Outputs.clear();
         m_SwapChain.reset();
         m_Device.DestroyPipeline(m_TonemapPipeline);
+        m_Device.DestroyPipeline(m_HeadsetTonemapPipeline);
         m_Device.DestroyPipeline(m_PickPipeline);
         m_Device.DestroyPipeline(m_DepthPickPipeline);
         m_Device.DestroyPipeline(m_OutlinePipeline);
@@ -371,6 +379,11 @@ namespace Trinity
         FrameGraphTexture l_MainDisplay;
         for (const Scope<View>& it_View : m_Views)
         {
+            if (it_View->Headset)
+            {
+                continue;
+            }
+
             const bool l_Main = it_View->Id == c_MainView;
             const FrameGraphTexture l_Display = AddViewPasses(l_Graph, *it_View, l_Main ? &layers : nullptr);
             l_MainDisplay = l_Main ? l_Display : l_MainDisplay;
@@ -391,7 +404,7 @@ namespace Trinity
     }
 
     // Targets are imported in the state the last frame left them, and end as shader resources
-    FrameGraphTexture Renderer::AddViewPasses(FrameGraph& graph, View& view, LayerStack* layers)
+    FrameGraphTexture Renderer::AddViewPasses(FrameGraph& graph, View& view, LayerStack* layers, FrameGraphTexture* scene)
     {
         const bool l_Submitted = view.Submitted != nullptr;
         const ViewOverlay::Needs l_Overlay = m_Overlay != nullptr ? m_Overlay->GetNeeds(view.Id) : ViewOverlay::Needs::Nothing;
@@ -483,6 +496,11 @@ namespace Trinity
             {
                 AddCapturePass(graph, view, l_Display);
             }
+        }
+
+        if (scene != nullptr)
+        {
+            *scene = l_Scene;
         }
 
         return l_Display;
@@ -879,9 +897,50 @@ namespace Trinity
         return l_View != nullptr ? std::exchange(l_View->Captured, std::nullopt) : std::nullopt;
     }
 
+    // Each eye's view is made again at a new size, and the tone map's pipeline for a new format
     void Renderer::SetHeadsetEyes(std::span<const HeadsetEye> eyes)
     {
         m_HeadsetEyes.assign(eyes.begin(), eyes.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(eyes.size(), c_HeadsetEyes)));
+        for (std::size_t it_Eye = 0; it_Eye < m_HeadsetEyes.size(); ++it_Eye)
+        {
+            const HeadsetEye& l_Eye = m_HeadsetEyes[it_Eye];
+            ViewID& l_ID = m_HeadsetViews[it_Eye];
+            const View* l_View = l_ID != c_MainView ? FindView(l_ID) : nullptr;
+            if (l_View != nullptr && l_View->RequestedWidth == l_Eye.Width && l_View->RequestedHeight == l_Eye.Height)
+            {
+                continue;
+            }
+
+            if (l_View != nullptr)
+            {
+                DestroyView(l_ID);
+            }
+
+            l_ID = AddView(m_NextViewId++, l_Eye.Width, l_Eye.Height, true);
+        }
+
+        if (!m_HeadsetEyes.empty() && m_HeadsetEyes.front().Format != m_HeadsetTonemapFormat)
+        {
+            m_Device.DestroyPipeline(m_HeadsetTonemapPipeline);
+            m_HeadsetTonemapFormat = m_HeadsetEyes.front().Format;
+            m_HeadsetTonemapPipeline = CreateFullscreenPipeline("Tonemap", m_HeadsetTonemapFormat, "Renderer headset tonemap", "the eyes show only what layers draw over them");
+        }
+    }
+
+    std::span<const ViewID> Renderer::GetHeadsetViews() const
+    {
+        return std::span<const ViewID>(m_HeadsetViews).first(m_HeadsetEyes.size());
+    }
+
+    RenderView Renderer::GetHeadsetRenderView(std::uint32_t eye, const glm::mat4& origin, float nearPlane) const
+    {
+        TR_CORE_ASSERT(eye < m_HeadsetEyes.size(), "GetHeadsetRenderView for eye {}, while {} eye(s) draw.", eye, m_HeadsetEyes.size());
+        if (eye >= m_HeadsetEyes.size())
+        {
+            return {};
+        }
+
+        return RenderView::FromEye(origin * m_HeadsetEyes[eye].Pose, m_HeadsetEyes[eye].Tangents, nearPlane);
     }
 
     std::optional<ViewCapture> Renderer::TakeHeadsetCapture(std::uint32_t eye)
@@ -889,7 +948,8 @@ namespace Trinity
         return eye < m_HeadsetCaptures.size() ? std::exchange(m_HeadsetCaptures[eye].Captured, std::nullopt) : std::nullopt;
     }
 
-    // Each eye is cleared, then every layer draws into it. The runtime takes it as a render target
+    // The scene submitted to each eye's view is tone mapped into the eye, or else the eye is cleared.
+    // Then every layer draws over it. The runtime takes it as a render target
     void Renderer::AddHeadsetPasses(LayerStack& layers)
     {
         m_HeadsetDrawn = !m_HeadsetEyes.empty();
@@ -903,9 +963,21 @@ namespace Trinity
             l_Description.DebugName = c_HeadsetEyeNames[it_Eye];
 
             const FrameGraphTexture l_Target = l_Graph.ImportTexture(c_HeadsetEyeNames[it_Eye], l_Eye.Texture, l_Description, l_Eye.State, RHI::ResourceState::RenderTarget);
-            l_Graph.AddPass(c_HeadsetEyeNames[it_Eye], FrameGraphPassType::Raster, [l_Target](FrameGraphPassBuilder& builder)
+            View* l_View = FindView(m_HeadsetViews[it_Eye]);
+            FrameGraphTexture l_Scene;
+            if (l_View != nullptr && l_View->Headset && l_View->Submitted != nullptr)
             {
-                builder.AddColorAttachment({ l_Target, RHI::LoadOp::Clear, c_HeadsetClearColor });
+                static_cast<void>(AddViewPasses(l_Graph, *l_View, nullptr, &l_Scene));
+            }
+
+            if (l_Scene)
+            {
+                AddTonemapPass(l_Graph, l_Scene, l_Target, l_View->Mapping, m_HeadsetTonemapPipeline, IsSrgb(l_Eye.Format));
+            }
+
+            l_Graph.AddPass(c_HeadsetEyeNames[it_Eye], FrameGraphPassType::Raster, [l_Target, l_Load = l_Scene ? RHI::LoadOp::Load : RHI::LoadOp::Clear](FrameGraphPassBuilder& builder)
+            {
+                builder.AddColorAttachment({ l_Target, l_Load, c_HeadsetClearColor });
             }, [&layers, it_Eye](const FrameGraphContext& context)
             {
                 RHI::CommandList& l_Commands = context.GetCommands();
@@ -1014,14 +1086,19 @@ namespace Trinity
 
     void Renderer::AddTonemapPass(FrameGraph& graph, FrameGraphTexture scene, FrameGraphTexture target, const ToneMapping& toneMapping) const
     {
-        const RHI::PipelineHandle l_Pipeline = m_TonemapPipeline;
+        AddTonemapPass(graph, scene, target, toneMapping, m_TonemapPipeline, false);
+    }
+
+    void Renderer::AddTonemapPass(FrameGraph& graph, FrameGraphTexture scene, FrameGraphTexture target, const ToneMapping& toneMapping, RHI::PipelineHandle pipeline, bool linear) const
+    {
+        const RHI::PipelineHandle l_Pipeline = pipeline;
         const float l_Exposure = GetExposureScale(toneMapping.ExposureEV100);
         const std::uint32_t l_Curve = static_cast<std::uint32_t>(toneMapping.Curve);
         graph.AddPass("Tonemap", FrameGraphPassType::Raster, [scene, target, l_Pipeline](FrameGraphPassBuilder& builder)
         {
             builder.AddColorAttachment({ target, l_Pipeline ? RHI::LoadOp::DontCare : RHI::LoadOp::Clear });
             builder.Read(scene, RHI::ResourceState::ShaderResource);
-        }, [scene, l_Pipeline, l_Exposure, l_Curve](const FrameGraphContext& context)
+        }, [scene, l_Pipeline, l_Exposure, l_Curve, linear](const FrameGraphContext& context)
         {
             if (!l_Pipeline)
             {
@@ -1032,6 +1109,7 @@ namespace Trinity
             l_PushData.Scene = { context.GetDevice().GetShaderResourceIndex(context.GetTexture(scene)), 0 };
             l_PushData.Exposure = l_Exposure;
             l_PushData.Curve = l_Curve;
+            l_PushData.Linear = linear ? 1 : 0;
 
             context.GetCommands().SetPipeline(l_Pipeline);
             context.GetCommands().PushConstants(std::as_bytes(std::span(&l_PushData, 1)));
@@ -1251,10 +1329,11 @@ namespace Trinity
         return std::ranges::any_of(m_Views, [view](const Scope<View>& entry) { return entry->Id == view; });
     }
 
-    ViewID Renderer::AddView(ViewID id, std::uint32_t width, std::uint32_t height)
+    ViewID Renderer::AddView(ViewID id, std::uint32_t width, std::uint32_t height, bool headset)
     {
         Scope<View> l_View = CreateScope<View>();
         l_View->Id = id;
+        l_View->Headset = headset;
         l_View->RequestedWidth = width;
         l_View->RequestedHeight = height;
         CreateViewTargets(*l_View);
@@ -1432,6 +1511,15 @@ namespace Trinity
             m_SwapChain->SetBlocking(!paced);
         }
 
+        for (ViewID& it_View : m_HeadsetViews)
+        {
+            if (!paced && it_View != c_MainView)
+            {
+                DestroyView(it_View);
+                it_View = c_MainView;
+            }
+        }
+
         for (const Output& it_Output : m_Outputs)
         {
             if (it_Output.SwapChain)
@@ -1553,13 +1641,17 @@ namespace Trinity
         l_Description.TextureFormat = c_SceneFormat;
         l_Description.Usage = RHI::TextureUsage::RenderTarget | RHI::TextureUsage::ShaderResource | RHI::TextureUsage::CopySource;
         l_Description.OptimizedClear = false;
-        l_Description.DebugName = view.Id == c_MainView ? "Renderer scene target" : "Renderer view scene target";
+        l_Description.DebugName = view.Id == c_MainView ? "Renderer scene target" : view.Headset ? "Renderer eye scene target" : "Renderer view scene target";
 
         view.SceneTarget = m_Device.CreateTexture(l_Description);
         view.SceneDescription = l_Description;
         view.SceneState = RHI::ResourceState::Undefined;
         view.Width = l_Description.Width;
         view.Height = l_Description.Height;
+        if (view.Headset)
+        {
+            return;
+        }
 
         l_Description.TextureFormat = c_DisplayFormat;
         l_Description.DebugName = view.Id == c_MainView ? "Renderer display target" : "Renderer view display target";

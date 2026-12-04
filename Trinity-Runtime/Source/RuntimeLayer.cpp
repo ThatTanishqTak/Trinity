@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -126,7 +127,9 @@ void RuntimeLayer::OnEvent(Trinity::Event& event)
     }
 }
 
-// Through the scene's primary camera, as the Game panel draws it. Nothing while the scene loads
+// Through the scene's primary camera, as the Game panel draws it. Nothing while the scene loads.
+// While the headset draws, each eye sees the scene from the camera, where the headset's space
+// starts until a rig places it, and the window's main view is left out
 void RuntimeLayer::OnPrepareRender([[maybe_unused]] Trinity::RHI::CommandList& commands)
 {
     Trinity::Scene* l_Scene = m_Scenes ? m_Scenes->GetScene() : nullptr;
@@ -156,8 +159,28 @@ void RuntimeLayer::OnPrepareRender([[maybe_unused]] Trinity::RHI::CommandList& c
     l_Options.SampleCount = Trinity::Renderer3D::c_SampleCount;
     l_Options.Sprites = true;
 
+    const glm::mat4& l_World = l_Camera.Get<Trinity::WorldTransformComponent>().Matrix;
+    const std::span<const Trinity::ViewID> l_Eyes = l_Renderer.GetHeadsetViews();
+    if (!l_Eyes.empty())
+    {
+        // A scaled camera would scale the room around the player, so only its place and turn count
+        glm::mat4 l_Origin = l_World;
+        for (glm::length_t it_Axis = 0; it_Axis < 3; ++it_Axis)
+        {
+            l_Origin[it_Axis] = glm::vec4(glm::normalize(glm::vec3(l_World[it_Axis])), 0.0f);
+        }
+
+        for (std::uint32_t it_Eye = 0; it_Eye < l_Eyes.size(); ++it_Eye)
+        {
+            l_Renderer.SetToneMapping(l_Component.GetToneMapping(), l_Eyes[it_Eye]);
+            l_Renderer.SubmitScene(*l_Scene, l_Renderer.GetHeadsetRenderView(it_Eye, l_Origin, l_Component.PerspectiveNear), l_Options, l_Eyes[it_Eye]);
+        }
+
+        return;
+    }
+
     l_Renderer.SetToneMapping(l_Component.GetToneMapping());
-    l_Renderer.SubmitScene(*l_Scene, Trinity::RenderView::FromCamera(l_Component, l_Camera.Get<Trinity::WorldTransformComponent>().Matrix, l_AspectRatio), l_Options);
+    l_Renderer.SubmitScene(*l_Scene, Trinity::RenderView::FromCamera(l_Component, l_World, l_AspectRatio), l_Options);
 }
 
 // The pack's asset table finds each asset by UUID or project path. No .meta or project is read

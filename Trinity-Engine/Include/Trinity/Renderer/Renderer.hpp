@@ -85,6 +85,10 @@ namespace Trinity
         std::uint32_t Height = 0;
         RHI::Format Format = RHI::Format::Unknown;
         RHI::ResourceState State = RHI::ResourceState::RenderTarget;
+        // Where the eye is in the headset's space, and the tangents of its field of view's left, right,
+        // top and bottom edges, located late for the time the frame is shown
+        glm::mat4 Pose{ 1.0f };
+        glm::vec4 Tangents{ -1.0f, 1.0f, 1.0f, -1.0f };
     };
 
     // Each frame is one frame graph that draws every view in turn, the main view first
@@ -125,8 +129,14 @@ namespace Trinity
         void RequestCapture(ViewID view = c_MainView);
         [[nodiscard]] std::optional<ViewCapture> TakeCapture(ViewID view = c_MainView);
 
-        // For the next frame only: each eye cleared, then drawn by every layer's OnRenderHeadset
+        // For the next frame only, between frames: each eye gets the scene submitted to its view, tone
+        // mapped, or is cleared, then every layer's OnRenderHeadset draws over it
         void SetHeadsetEyes(std::span<const HeadsetEye> eyes);
+        // While this frame draws the headset, a view for each eye, which a layer submits its scene to in
+        // place of the main view. Empty otherwise
+        [[nodiscard]] std::span<const ViewID> GetHeadsetViews() const;
+        // The eye's view of a scene in which the headset's space starts at origin
+        [[nodiscard]] RenderView GetHeadsetRenderView(std::uint32_t eye, const glm::mat4& origin, float nearPlane) const;
         // Whether the last frame drew the eyes it was given
         [[nodiscard]] bool DrewHeadset() const { return m_HeadsetDrawn; }
         // Between frames. While the headset paces the frame, the windows present without vsync and
@@ -194,6 +204,8 @@ namespace Trinity
         struct View
         {
             ViewID Id = c_MainView;
+            // An eye's, tone mapped into the headset's image, so with no display target of its own
+            bool Headset = false;
             std::uint32_t RequestedWidth = 0;
             std::uint32_t RequestedHeight = 0;
             std::uint32_t Width = 0;
@@ -228,14 +240,17 @@ namespace Trinity
         void FollowWindow();
         void FollowOutputs();
         void CreateOffscreenTarget();
-        [[nodiscard]] ViewID AddView(ViewID id, std::uint32_t width, std::uint32_t height);
+        [[nodiscard]] ViewID AddView(ViewID id, std::uint32_t width, std::uint32_t height, bool headset = false);
         void CreateViewTargets(View& view);
         void DestroyViewResources(View& view);
         [[nodiscard]] View* FindView(ViewID view) const;
         [[nodiscard]] RHI::PipelineHandle CreateFullscreenPipeline(std::string_view shader, RHI::Format format, std::string_view debugName, std::string_view consequence, bool alphaBlend = false, RHI::PrimitiveTopology topology = RHI::PrimitiveTopology::TriangleList);
         void CreatePicking();
         void BuildFrameGraph(LayerStack& layers, bool windowShown);
-        [[nodiscard]] FrameGraphTexture AddViewPasses(FrameGraph& graph, View& view, LayerStack* layers);
+        // The display, and the scene drawn, when asked for
+        [[nodiscard]] FrameGraphTexture AddViewPasses(FrameGraph& graph, View& view, LayerStack* layers, FrameGraphTexture* scene = nullptr);
+        // Linear writes linear light, for a target that encodes it itself
+        void AddTonemapPass(FrameGraph& graph, FrameGraphTexture scene, FrameGraphTexture target, const ToneMapping& toneMapping, RHI::PipelineHandle pipeline, bool linear) const;
         [[nodiscard]] EntityTargets AddEntityPasses(FrameGraph& graph, View& view, const Renderer3D::Passes& passes);
         void AddOutlinePass(FrameGraph& graph, const View& view, const EntityTargets& targets, FrameGraphTexture display);
         void AddDepthPickPass(FrameGraph& graph, View& view, const Renderer3D::Passes& passes);
@@ -292,6 +307,11 @@ namespace Trinity
         };
 
         std::vector<HeadsetEye> m_HeadsetEyes;
+        // The main view's ID while an eye has none. Made at the eyes' size, and destroyed once the
+        // headset stops pacing the frame
+        std::array<ViewID, c_HeadsetEyes> m_HeadsetViews{};
+        RHI::PipelineHandle m_HeadsetTonemapPipeline;
+        RHI::Format m_HeadsetTonemapFormat = RHI::Format::Unknown;
         std::array<HeadsetCapture, c_HeadsetEyes> m_HeadsetCaptures{};
         bool m_HeadsetDrawn = false;
         bool m_HeadsetCaptureWanted = false;

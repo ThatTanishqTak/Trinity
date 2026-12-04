@@ -615,6 +615,20 @@ div, img { position: absolute; display: block; }
         { { glm::vec4(0.25f, 0.5f, 0.5f, 1.0f), glm::vec4(0.75f, 0.5f, 0.5f, 1.0f), glm::vec4(0.5f, -0.5f, 0.5f, 1.0f) }, glm::vec4(0.0f, 1.0f, 1.0f, 1.0f), glm::vec2(0.5f, 1.0f / 6.0f), { 0, 255, 255 } }
     } };
 
+    // The room's near plane, in metres, nearer than its nearest object
+    constexpr float c_XRNear = 0.05f;
+    // The room, in the headset's space, which starts at the head: lines a metre apart on a floor 1.6 m
+    // below, a one-metre cube standing on it, a small sphere near the eyes, and a tall block far off
+    constexpr float c_XRFloor = -1.6f;
+    constexpr std::int32_t c_XRGridLines = 11;
+    constexpr glm::vec3 c_XRCube{ 0.0f, c_XRFloor + 0.5f, -2.5f };
+    constexpr glm::vec3 c_XRNearSphere{ 0.12f, -0.08f, -0.4f };
+    constexpr float c_XRNearSphereSize = 0.1f;
+    constexpr glm::vec3 c_XRFarBlock{ -6.0f, c_XRFloor + 5.0f, -40.0f };
+    constexpr glm::vec3 c_XRFarBlockSize{ 2.0f, 10.0f, 2.0f };
+    // A drawn room shows at least this many colours in each eye
+    constexpr std::size_t c_XRRoomColours = 8;
+
     // The checks wait this long for a focused session, a capture, or a session made again
     constexpr float c_XRTimeoutSeconds = 30.0f;
     // And start no sooner, once start-up's one-off work, such as the first file scans, is done
@@ -685,6 +699,7 @@ void SandboxLayer::OnAttach()
 
     CreateTestAssets();
     CreateHeadsetMarkers();
+    CreateHeadsetRoom();
 
     Trinity::Memory::LogUsage();
 }
@@ -694,6 +709,8 @@ void SandboxLayer::OnDetach()
     EndGameUI();
     DestroyTestAssets();
     Trinity::Application::Get().GetDevice().DestroyPipeline(m_MarkerPipeline);
+    m_XRRoom.reset();
+    m_XRRoomMeshes = {};
 }
 
 void SandboxLayer::OnUpdate(Trinity::Timestep timestep)
@@ -723,7 +740,12 @@ void SandboxLayer::OnUpdate(Trinity::Timestep timestep)
         UpdateResizes();
     }
 
-    m_ClearHue = std::fmod(m_ClearHue + timestep.GetSeconds() / c_ClearCycleSeconds, 1.0f);
+    // The eyes are cleared with it too, so it holds still until they are read back the same every run
+    if (m_XRPhase != XRPhase::Waiting && m_XRPhase != XRPhase::Capturing)
+    {
+        m_ClearHue = std::fmod(m_ClearHue + timestep.GetSeconds() / c_ClearCycleSeconds, 1.0f);
+    }
+
     Trinity::Application::Get().GetRenderer().SetClearColor(HueToColor(m_ClearHue));
 
     m_SecondsSinceReport += timestep;
@@ -752,6 +774,7 @@ void SandboxLayer::OnEvent(Trinity::Event& event)
 // The probe's view drew its document the frame before, so it is copied out before it draws again
 void SandboxLayer::OnPrepareRender(Trinity::RHI::CommandList& commands)
 {
+    SubmitHeadsetRoom();
     if (m_UIPhase != UIPhase::Copying)
     {
         return;
@@ -3452,6 +3475,59 @@ void SandboxLayer::CreateHeadsetMarkers()
     }
 }
 
+// Built-in meshes only, so the room needs no assets. Nothing casts a shadow, which keeps it cheap
+// on a software GPU. Fixed UUIDs, so it is drawn the same on every run
+void SandboxLayer::CreateHeadsetRoom()
+{
+    if (m_XRPhase == XRPhase::Off)
+    {
+        return;
+    }
+
+    m_XRRoom = Trinity::CreateScope<Trinity::Scene>();
+    std::uint64_t l_NextID = 1;
+    const auto a_Add = [this, &l_NextID](Trinity::BuiltInMesh mesh, const glm::vec3& position, const glm::vec3& scale)
+    {
+        Trinity::Entity l_Entity = m_XRRoom->CreateEntityWithUUID(Trinity::UUID(l_NextID++));
+        Trinity::TransformComponent& l_Transform = l_Entity.Get<Trinity::TransformComponent>();
+        l_Transform.Position = position;
+        l_Transform.Scale = scale;
+        Trinity::MeshRendererComponent& l_Renderer = l_Entity.Add<Trinity::MeshRendererComponent>();
+        l_Renderer.Mesh = Trinity::GetBuiltInMeshID(mesh);
+        l_Renderer.CastShadows = false;
+    };
+
+    const float l_Half = static_cast<float>(c_XRGridLines - 1) * 0.5f;
+    for (std::int32_t it_Line = 0; it_Line < c_XRGridLines; ++it_Line)
+    {
+        const float l_Offset = static_cast<float>(it_Line) - l_Half;
+        a_Add(Trinity::BuiltInMesh::Cube, { l_Offset, c_XRFloor, -l_Half }, { 0.02f, 0.01f, 2.0f * l_Half });
+        a_Add(Trinity::BuiltInMesh::Cube, { 0.0f, c_XRFloor, l_Offset - l_Half }, { 2.0f * l_Half, 0.01f, 0.02f });
+    }
+
+    a_Add(Trinity::BuiltInMesh::Cube, c_XRCube, glm::vec3(1.0f));
+    a_Add(Trinity::BuiltInMesh::Sphere, c_XRNearSphere, glm::vec3(c_XRNearSphereSize));
+    a_Add(Trinity::BuiltInMesh::Cube, c_XRFarBlock, c_XRFarBlockSize);
+    m_XRRoomMeshes = { Trinity::AssetRef<Trinity::MeshAsset>(Trinity::GetBuiltInMeshID(Trinity::BuiltInMesh::Cube)), Trinity::AssetRef<Trinity::MeshAsset>(Trinity::GetBuiltInMeshID(Trinity::BuiltInMesh::Sphere)) };
+}
+
+// To each eye's view while the headset draws, with the headset's space where the room's starts
+void SandboxLayer::SubmitHeadsetRoom()
+{
+    Trinity::Renderer& l_Renderer = Trinity::Application::Get().GetRenderer();
+    const std::span<const Trinity::ViewID> l_Eyes = l_Renderer.GetHeadsetViews();
+    if (!m_XRRoom || l_Eyes.empty())
+    {
+        return;
+    }
+
+    m_XRRoom->UpdateWorldTransforms();
+    for (std::uint32_t it_Eye = 0; it_Eye < l_Eyes.size(); ++it_Eye)
+    {
+        l_Renderer.SubmitScene(*m_XRRoom, l_Renderer.GetHeadsetRenderView(it_Eye, glm::mat4(1.0f), c_XRNear), {}, l_Eyes[it_Eye]);
+    }
+}
+
 // Once focused: the eyes read back, then the session made again and again. The other checks wait
 bool SandboxLayer::UpdateXR(Trinity::Timestep timestep)
 {
@@ -3481,14 +3557,15 @@ bool SandboxLayer::UpdateXR(Trinity::Timestep timestep)
     {
         case XRPhase::Waiting:
         {
-            if (l_Focused && m_XRSeconds >= c_XRStartSeconds)
+            const bool l_RoomReady = std::ranges::all_of(m_XRRoomMeshes, [](const Trinity::AssetRef<Trinity::MeshAsset>& mesh) { return mesh.IsReady(); });
+            if (l_Focused && l_RoomReady && m_XRSeconds >= c_XRStartSeconds)
             {
                 l_Renderer.RequestHeadsetCapture();
                 a_Enter(XRPhase::Capturing);
             }
             else if (l_TimedOut)
             {
-                TR_ERROR("XR checks: the session was not focused after {:.0f} s, so they are left out", c_XRTimeoutSeconds);
+                TR_ERROR("XR checks: no focused session and room after {:.0f} s, so they are left out", c_XRTimeoutSeconds);
                 EndXRChecks();
             }
 
@@ -3644,7 +3721,7 @@ bool SandboxLayer::UpdateXR(Trinity::Timestep timestep)
     return m_XRPhase != XRPhase::Done;
 }
 
-// Each eye holds its own marker and not the other's, then both are hashed in turn
+// Each eye shows the room, holds its own marker and not the other's, then both are hashed in turn
 void SandboxLayer::CheckHeadsetCapture()
 {
     const Trinity::XRInfo& l_XR = Trinity::Application::Get().GetXRInfo();
@@ -3673,12 +3750,25 @@ void SandboxLayer::CheckHeadsetCapture()
 
         for (std::uint32_t it_Marker = 0; it_Marker < c_HeadsetMarkers.size(); ++it_Marker)
         {
-            const std::array<std::uint8_t, 3> l_Expected = it_Marker == it_Eye ? c_HeadsetMarkers[it_Marker].Expected : std::array<std::uint8_t, 3>{ 0, 0, 0 };
             const std::array<std::uint8_t, 3> l_Texel = a_Read(l_Capture, c_HeadsetMarkers[it_Marker].Probe);
-            if (l_Texel != l_Expected)
+            if ((l_Texel == c_HeadsetMarkers[it_Marker].Expected) != (it_Marker == it_Eye))
             {
                 l_Failed += std::format("{}eye {} has {},{},{} where marker {} {}", l_Failed.empty() ? "" : "; ", it_Eye, l_Texel[0], l_Texel[1], l_Texel[2], it_Marker, it_Marker == it_Eye ? "belongs" : "does not");
             }
+        }
+
+        // Every 16th texel's colour, as 24 bits
+        std::vector<std::uint32_t> l_Colours;
+        for (std::size_t it_Offset = 0; it_Offset + 3 < l_Capture.Pixels.size(); it_Offset += 64)
+        {
+            l_Colours.push_back(std::to_integer<std::uint32_t>(l_Capture.Pixels[it_Offset]) | std::to_integer<std::uint32_t>(l_Capture.Pixels[it_Offset + 1]) << 8 | std::to_integer<std::uint32_t>(l_Capture.Pixels[it_Offset + 2]) << 16);
+        }
+
+        std::ranges::sort(l_Colours);
+        const std::size_t l_Distinct = static_cast<std::size_t>(std::distance(l_Colours.begin(), std::unique(l_Colours.begin(), l_Colours.end())));
+        if (l_Distinct < c_XRRoomColours)
+        {
+            l_Failed += std::format("{}eye {} shows {} colour(s), not the room", l_Failed.empty() ? "" : "; ", it_Eye, l_Distinct);
         }
 
         l_Hash.Add(l_Capture.Pixels);
@@ -3688,7 +3778,7 @@ void SandboxLayer::CheckHeadsetCapture()
     const std::string_view l_API = Trinity::ToString(Trinity::Application::Get().GetDevice().GetInfo().API);
     if (l_Failed.empty())
     {
-        TR_INFO("XR eyes: {} drew {}x{} {} images, each with its own marker only, hash 0x{:016x}", l_API, l_First.Width, l_First.Height, Trinity::RHI::ToString(l_XR.Format), l_Hash.Get());
+        TR_INFO("XR eyes: {} drew the room at {}x{} {}, each eye marked, hash 0x{:016x}", l_API, l_First.Width, l_First.Height, Trinity::RHI::ToString(l_XR.Format), l_Hash.Get());
     }
     else
     {

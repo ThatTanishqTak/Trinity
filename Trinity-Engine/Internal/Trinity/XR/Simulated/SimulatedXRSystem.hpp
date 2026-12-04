@@ -7,6 +7,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <span>
 
 namespace Trinity
 {
@@ -26,6 +27,7 @@ namespace Trinity
         void DestroySession() override;
         [[nodiscard]] bool Update() override;
         [[nodiscard]] bool IsRunning() const override;
+        [[nodiscard]] bool LocateEyes(std::span<HeadsetEye> eyes) override;
         bool Simulate(XRSimulation simulation) override;
 
     protected:

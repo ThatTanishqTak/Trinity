@@ -31,6 +31,7 @@ namespace Trinity
         void DestroySession() override;
         [[nodiscard]] bool Update() override;
         [[nodiscard]] bool IsRunning() const override { return m_Running; }
+        [[nodiscard]] bool LocateEyes(std::span<HeadsetEye> eyes) override;
 
     protected:
         [[nodiscard]] XRFrame OnBeginFrame() override;
@@ -53,7 +54,6 @@ namespace Trinity
         [[nodiscard]] Expected<void, std::string> ReadSystem();
         [[nodiscard]] Expected<void, std::string> CreateEyes(RHI::Device& device);
         void OnSessionStateChanged(XrSessionState state);
-        [[nodiscard]] bool LocateViews();
         [[nodiscard]] bool AcquireImage(Eye& eye);
         // Logs the first failure only, as a failing call most often fails every frame
         void ReportFrameFailure(std::string_view call, XrResult result);

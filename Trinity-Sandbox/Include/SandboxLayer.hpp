@@ -120,6 +120,8 @@ private:
     void EndGameUI();
     void DestroyTestAssets();
     void CreateHeadsetMarkers();
+    void CreateHeadsetRoom();
+    void SubmitHeadsetRoom();
     // True while the headset's checks hold the others back
     [[nodiscard]] bool UpdateXR(Trinity::Timestep timestep);
     void CheckHeadsetCapture();
@@ -172,6 +174,9 @@ private:
     std::uint64_t m_ResizeBytesMiddle = 0;
 
     Trinity::RHI::PipelineHandle m_MarkerPipeline;
+    // What both eyes see, and the built-in meshes it is made of, held so the eyes wait for them once
+    Trinity::Scope<Trinity::Scene> m_XRRoom;
+    std::array<Trinity::AssetRef<Trinity::MeshAsset>, 2> m_XRRoomMeshes;
     XRPhase m_XRPhase = XRPhase::Off;
     std::array<std::optional<Trinity::ViewCapture>, Trinity::Renderer::c_HeadsetEyes> m_XRCaptures{};
     XRCounts m_XRCounts;

@@ -5,8 +5,11 @@
 #include "Trinity/Core/Log.hpp"
 #include "Trinity/Core/Version.hpp"
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -22,6 +25,10 @@ namespace Trinity
         constexpr XRView c_View{ .Width = 960, .Height = 1024, .MaxWidth = 4096, .MaxHeight = 4096, .Samples = 1, .MaxSamples = 4 };
         // 90 Hz, as a PC headset most often runs
         constexpr std::int64_t c_DisplayPeriod = 11111111;
+        // Eyes 64 mm apart looking ahead, each seeing further out than in, and further down than up, in
+        // degrees, as a headset's lenses do. Their spans match the images' shape
+        constexpr float c_EyeOffset = 0.032f;
+        constexpr glm::vec4 c_LeftFieldOfView{ -52.0f, 37.0f, 44.0f, -50.0f };
     }
 
     SimulatedXRSystem::SimulatedXRSystem()
@@ -175,6 +182,20 @@ namespace Trinity
     bool SimulatedXRSystem::IsRunning() const
     {
         return m_State >= XRSessionState::Synchronized && m_State <= XRSessionState::Focused;
+    }
+
+    // The same every frame, the right eye the left's mirror image
+    bool SimulatedXRSystem::LocateEyes(std::span<HeadsetEye> eyes)
+    {
+        for (std::size_t it_Eye = 0; it_Eye < eyes.size(); ++it_Eye)
+        {
+            const float l_Side = it_Eye == 0 ? -1.0f : 1.0f;
+            const glm::vec4 l_Degrees = it_Eye == 0 ? c_LeftFieldOfView : glm::vec4(-c_LeftFieldOfView.y, -c_LeftFieldOfView.x, c_LeftFieldOfView.z, c_LeftFieldOfView.w);
+            eyes[it_Eye].Pose = glm::translate(glm::mat4(1.0f), glm::vec3(l_Side * c_EyeOffset, 0.0f, 0.0f));
+            eyes[it_Eye].Tangents = glm::vec4(std::tan(glm::radians(l_Degrees.x)), std::tan(glm::radians(l_Degrees.y)), std::tan(glm::radians(l_Degrees.z)), std::tan(glm::radians(l_Degrees.w)));
+        }
+
+        return true;
     }
 
     bool SimulatedXRSystem::Simulate(XRSimulation simulation)

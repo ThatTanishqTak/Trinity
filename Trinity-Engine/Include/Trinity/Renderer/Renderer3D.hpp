@@ -46,6 +46,11 @@ namespace Trinity
         [[nodiscard]] static RenderView FromCamera(const CameraComponent& camera, const glm::mat4& world, float aspectRatio);
         // The eye and the way it looks are those of the view's inverse
         [[nodiscard]] static RenderView FromMatrices(const glm::mat4& view, const glm::mat4& projection, bool orthographic);
+        // A headset's eye with this world transform, whose field of view need not be centred
+        [[nodiscard]] static RenderView FromEye(const glm::mat4& world, const glm::vec4& tangents, float nearPlane);
+        // As a camera's, with no far plane, between the tangents of the angles to the left, right, top
+        // and bottom edges. Left and bottom are negative
+        [[nodiscard]] static glm::mat4 MakeEyeProjection(const glm::vec4& tangents, float nearPlane);
     };
 
     // A fixed grid of screen tiles cut into depth slices. Lighting.slang holds the same sizes
