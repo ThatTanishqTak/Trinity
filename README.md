@@ -37,6 +37,7 @@ macOS build, but have no native window or gamepads yet, so applications run head
 | Files | A virtual file system that mounts directories, memory and `.trpak` packs (zstd), plus zip reading and writing and a directory watcher. |
 | Core | A job system, a profiler with Chrome trace captures, console variables, a frame allocator, tagged memory tracking, and spdlog logging. |
 | Scripting | C# on .NET 10 with hot reload in Forge and NativeAOT in exported games, and C++ game modules with hot reload. |
+| VR | Under progress. |
 
 ---
 
